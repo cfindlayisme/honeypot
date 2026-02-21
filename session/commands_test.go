@@ -496,6 +496,121 @@ func TestCurlNoArgs(t *testing.T) {
 	}
 }
 
+// --- Path-based command execution tests ---
+
+func TestExecuteAbsolutePath(t *testing.T) {
+	s := newState()
+	out := Execute("/usr/bin/ls /etc", s)
+	if !strings.Contains(out, "hostname") {
+		t.Errorf("/usr/bin/ls /etc: %q", out)
+	}
+}
+
+func TestExecuteAbsolutePathBin(t *testing.T) {
+	s := newState()
+	out := Execute("/bin/ls /etc", s)
+	if !strings.Contains(out, "hostname") {
+		t.Errorf("/bin/ls /etc: %q", out)
+	}
+}
+
+func TestExecuteAbsolutePathSbin(t *testing.T) {
+	s := newState()
+	out := Execute("/usr/sbin/ifconfig", s)
+	if !strings.Contains(out, "eth0") {
+		t.Errorf("/usr/sbin/ifconfig: %q", out)
+	}
+	out = Execute("/sbin/ifconfig", s)
+	if !strings.Contains(out, "eth0") {
+		t.Errorf("/sbin/ifconfig: %q", out)
+	}
+}
+
+func TestExecuteRelativePath(t *testing.T) {
+	s := newState()
+	Execute("cd /usr/bin", s)
+	out := Execute("./ls /etc", s)
+	if !strings.Contains(out, "hostname") {
+		t.Errorf("./ls /etc from /usr/bin: %q", out)
+	}
+}
+
+func TestExecutePathNonexistent(t *testing.T) {
+	s := newState()
+	out := Execute("/usr/bin/nonexistent", s)
+	if !strings.Contains(out, "No such file or directory") {
+		t.Errorf("/usr/bin/nonexistent: %q", out)
+	}
+}
+
+func TestExecutePathIsDirectory(t *testing.T) {
+	s := newState()
+	out := Execute("/usr/bin/", s)
+	if !strings.Contains(out, "Is a directory") {
+		t.Errorf("/usr/bin/ as command: %q", out)
+	}
+}
+
+func TestExecutePathFileNotCommand(t *testing.T) {
+	s := newState()
+	// /etc/fstab exists but is not a registered command.
+	out := Execute("/etc/fstab", s)
+	if !strings.Contains(out, "Permission denied") {
+		t.Errorf("/etc/fstab as command: %q", out)
+	}
+}
+
+func TestExecutePathTraversalCommand(t *testing.T) {
+	s := newState()
+	// Path traversal should still resolve safely.
+	out := Execute("/usr/bin/../../usr/bin/ls /etc", s)
+	if !strings.Contains(out, "hostname") {
+		t.Errorf("traversal path to ls: %q", out)
+	}
+}
+
+func TestLsShowsBinaries(t *testing.T) {
+	s := newState()
+	out := Execute("ls /usr/bin", s)
+	if !strings.Contains(out, "ls") {
+		t.Errorf("ls /usr/bin missing ls: %q", out)
+	}
+	if !strings.Contains(out, "cat") {
+		t.Errorf("ls /usr/bin missing cat: %q", out)
+	}
+	if !strings.Contains(out, "ps") {
+		t.Errorf("ls /usr/bin missing ps: %q", out)
+	}
+}
+
+func TestLsBinMirror(t *testing.T) {
+	s := newState()
+	out := Execute("ls /bin", s)
+	if !strings.Contains(out, "ls") {
+		t.Errorf("ls /bin missing ls: %q", out)
+	}
+}
+
+func TestLsSbinShowsIfconfig(t *testing.T) {
+	s := newState()
+	out := Execute("ls /sbin", s)
+	if !strings.Contains(out, "ifconfig") {
+		t.Errorf("ls /sbin missing ifconfig: %q", out)
+	}
+	out = Execute("ls /usr/sbin", s)
+	if !strings.Contains(out, "ifconfig") {
+		t.Errorf("ls /usr/sbin missing ifconfig: %q", out)
+	}
+}
+
+func TestLsLongBinShowsExecutable(t *testing.T) {
+	s := newState()
+	out := Execute("ls -l /usr/bin/ls", s)
+	if !strings.Contains(out, "-rwxr-xr-x") {
+		t.Errorf("ls -l /usr/bin/ls missing executable perm: %q", out)
+	}
+}
+
 // --- Process-table-aware command tests ---
 
 func TestPsShowsShellProcess(t *testing.T) {

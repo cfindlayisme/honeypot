@@ -11,4 +11,8 @@ var en = map[string]string{
 	"server.login_rejected":   "login rejected from %s (user=%s)",
 	"main.log_file_error":     "failed to open log file: %v",
 	"main.hostkey_error":      "host key error: %v",
+	"cmd.not_found":           "-bash: %s: command not found",
+	"cmd.no_such_file":        "-bash: %s: No such file or directory",
+	"cmd.is_directory":        "-bash: %s: Is a directory",
+	"cmd.permission_denied":   "-bash: %s: Permission denied",
 }

@@ -68,6 +68,20 @@ func FileOwned(name, perm, owner, group, modTime string) *FSEntry {
 	return f
 }
 
+// BinFile creates an executable binary file entry with a fake ELF header content.
+// The size parameter sets a realistic file size for ls -l output.
+func BinFile(name string, size int) *FSEntry {
+	return &FSEntry{
+		Name:    name,
+		Perm:    "-rwxr-xr-x",
+		Owner:   "root",
+		Group:   "root",
+		Size:    size,
+		ModTime: "Nov 28  2023",
+		Content: "\x7fELF\x02\x01\x01\x00",
+	}
+}
+
 // Resolve resolves an absolute or relative path from cwd against the filesystem root.
 // Returns nil if not found.
 func Resolve(root *FSEntry, cwd, target string) *FSEntry {
@@ -190,8 +204,59 @@ func formatLongAs(displayName, perm, owner, group string, size int, modTime stri
 // embedded rootfs. The embedFS should contain files under "rootfs/..." matching
 // the tree paths (e.g. "rootfs/etc/passwd").
 func BuildFS(embedFS fs.FS) *FSEntry {
+	// Binary entries shared between /usr/bin and /bin (Debian 12 merges these).
+	usrBinEntries := []*FSEntry{
+		BinFile("arch", 35088),
+		BinFile("bash", 1396520),
+		BinFile("cat", 43416),
+		BinFile("cp", 153432),
+		BinFile("curl", 257336),
+		BinFile("date", 100168),
+		BinFile("df", 93576),
+		BinFile("echo", 35000),
+		BinFile("env", 43288),
+		BinFile("free", 27056),
+		BinFile("hostname", 22736),
+		BinFile("id", 51432),
+		BinFile("ip", 680824),
+		BinFile("ls", 142144),
+		BinFile("lsblk", 97136),
+		BinFile("lscpu", 105648),
+		BinFile("mkdir", 80488),
+		BinFile("mv", 145408),
+		BinFile("ps", 137000),
+		BinFile("pwd", 39264),
+		BinFile("rm", 72408),
+		BinFile("rmdir", 39264),
+		BinFile("touch", 100168),
+		BinFile("uname", 39264),
+		BinFile("uptime", 22768),
+		BinFile("vcgencmd", 45632),
+		BinFile("w", 27168),
+		BinFile("wget", 495000),
+		BinFile("whoami", 35000),
+	}
+
+	usrSbinEntries := []*FSEntry{
+		BinFile("ifconfig", 76800),
+	}
+
+	// Build /usr/bin and /usr/sbin directories.
+	usrBinDir := Dir("bin", "drwxr-xr-x", "Dec  5 11:30", usrBinEntries...)
+	usrSbinDir := Dir("sbin", "drwxr-xr-x", "Dec  5 11:30", usrSbinEntries...)
+
+	// /bin and /sbin mirror /usr/bin and /usr/sbin on Debian 12.
+	binMirror := make([]*FSEntry, len(usrBinEntries))
+	for i, e := range usrBinEntries {
+		binMirror[i] = BinFile(e.Name, e.Size)
+	}
+	sbinMirror := make([]*FSEntry, len(usrSbinEntries))
+	for i, e := range usrSbinEntries {
+		sbinMirror[i] = BinFile(e.Name, e.Size)
+	}
+
 	root := Dir("/", "drwxr-xr-x", "Dec  5 11:30",
-		Dir("bin", "drwxr-xr-x", "Dec  5 11:30"),
+		Dir("bin", "drwxr-xr-x", "Dec  5 11:30", binMirror...),
 		Dir("boot", "drwxr-xr-x", "Dec  5 11:30",
 			Dir("firmware", "drwxr-xr-x", "Dec  5 11:30",
 				EmptyFile("config.txt", "-rw-r--r--", "Dec  5 11:30"),
@@ -255,7 +320,7 @@ func BuildFS(embedFS fs.FS) *FSEntry {
 		Dir("run", "drwxr-xr-x", "Feb 14 09:22",
 			Dir("sshd", "drwx------", "Feb 14 09:22"),
 		),
-		Dir("sbin", "drwxr-xr-x", "Dec  5 11:30"),
+		Dir("sbin", "drwxr-xr-x", "Dec  5 11:30", sbinMirror...),
 		Dir("srv", "drwxr-xr-x", "Dec  5 11:30"),
 		Dir("sys", "dr-xr-xr-x", "Feb 14 09:22",
 			Dir("class", "drwxr-xr-x", "Feb 14 09:22",
@@ -269,8 +334,8 @@ func BuildFS(embedFS fs.FS) *FSEntry {
 		),
 		Dir("tmp", "drwxrwxrwt", "Feb 14 09:22"),
 		Dir("usr", "drwxr-xr-x", "Dec  5 11:30",
-			Dir("bin", "drwxr-xr-x", "Dec  5 11:30"),
-			Dir("sbin", "drwxr-xr-x", "Dec  5 11:30"),
+			usrBinDir,
+			usrSbinDir,
 			Dir("lib", "drwxr-xr-x", "Dec  5 11:30"),
 			Dir("share", "drwxr-xr-x", "Dec  5 11:30"),
 			Dir("local", "drwxr-xr-x", "Dec  5 11:30",

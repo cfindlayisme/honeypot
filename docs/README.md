@@ -51,6 +51,10 @@ Each SSH session channel runs in its own goroutine with:
 
 File contents live in `rootfs/` and are embedded at compile time via `go:embed all:rootfs`. Edit files there to change what `cat /etc/passwd` etc. returns. The `all:` prefix ensures dotfiles (`.bashrc`, `.profile`) are included.
 
+### Command Binaries on the Filesystem
+
+All registered commands exist as executable files in the appropriate bin directories (`/usr/bin`, `/usr/sbin`, `/bin`, `/sbin`), matching a real Debian 12 layout. Commands can be invoked by their full path (e.g. `/usr/bin/ls`, `/sbin/ifconfig`) or relative path (e.g. `./ls` from `/usr/bin`). Running `ls /usr/bin` shows the expected list of binaries with realistic file sizes and permissions.
+
 ## Installation
 
 ### From .deb package (Debian/Ubuntu)
@@ -137,7 +141,7 @@ Each SSH connection is assigned a UUID v4 session ID, so all commands from the s
 
 | Command | Behavior |
 |---------|----------|
-| `ls`, `ls -la /path` | Lists virtual filesystem entries |
+| `ls`, `ls -la /path` | Lists virtual filesystem entries (bin dirs show command binaries) |
 | `cat /path` | Shows file content from embedded rootfs |
 | `cd /path`, `pwd` | Changes and prints working directory |
 | `whoami`, `id`, `hostname` | Static identity responses |
@@ -148,3 +152,4 @@ Each SSH connection is assigned a UUID v4 session ID, so all commands from the s
 | `mkdir`, `rm`, etc. | Returns "Read-only file system" |
 | `wget`, `curl` | Fake DNS resolution failure |
 | `exit`, `logout` | Closes session |
+| `/usr/bin/<cmd>`, `./cmd` | Path-based command invocation |

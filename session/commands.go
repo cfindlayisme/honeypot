@@ -3,6 +3,8 @@ package session
 import (
 	"fmt"
 	"honeypot/models"
+	"honeypot/translations"
+	"path"
 	"strings"
 	"time"
 )
@@ -125,9 +127,26 @@ func Execute(cmdLine string, state *ShellState) string {
 	name := parts[0]
 	args := parts[1:]
 
+	// Path-based invocation (e.g. /usr/bin/ls, ./ls).
+	if strings.Contains(name, "/") {
+		entry := models.Resolve(state.FS, state.CWD, name)
+		if entry == nil {
+			return translations.T("cmd.no_such_file", name)
+		}
+		if entry.IsDir {
+			return translations.T("cmd.is_directory", name)
+		}
+		base := path.Base(name)
+		handler, ok := commandRegistry[base]
+		if !ok {
+			return translations.T("cmd.permission_denied", name)
+		}
+		return handler(args, state)
+	}
+
 	handler, ok := commandRegistry[name]
 	if !ok {
-		return fmt.Sprintf("-bash: %s: command not found", name)
+		return translations.T("cmd.not_found", name)
 	}
 	return handler(args, state)
 }
