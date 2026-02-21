@@ -1,0 +1,4 @@
+# OpenSSH server config
+Port 22
+PermitRootLogin yes
+PasswordAuthentication yes

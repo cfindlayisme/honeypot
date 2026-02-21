@@ -1,0 +1,5 @@
+.claude/
+honeypot
+honeypot.log
+host_key
+host_key.pub
