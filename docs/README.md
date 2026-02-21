@@ -119,7 +119,7 @@ ssh root@localhost -p 2222   # password: root
 
 Every push to `main` automatically:
 1. Runs tests
-2. Generates a calendar-based version (`YYYY.MM.DD`)
+2. Generates a calendar-based version (`YYYY.MM.DD.HHMM`)
 3. Builds `.deb` packages for amd64 and arm64
 4. Creates a GitHub Release with the packages and commit messages
 

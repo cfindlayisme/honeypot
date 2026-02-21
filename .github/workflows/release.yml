@@ -27,21 +27,7 @@ jobs:
       - name: Generate version
         id: version
         run: |
-          DATE_VERSION=$(date -u +%Y.%m.%d)
-          # Check for existing tags with the same date prefix
-          EXISTING=$(git tag -l "v${DATE_VERSION}*" | sort -V | tail -1)
-          if [ -z "$EXISTING" ]; then
-            VERSION="${DATE_VERSION}"
-          else
-            # Extract build number suffix if present
-            SUFFIX=$(echo "$EXISTING" | sed "s/v${DATE_VERSION}//; s/^\.//" )
-            if [ -z "$SUFFIX" ]; then
-              VERSION="${DATE_VERSION}.2"
-            else
-              NEXT=$((SUFFIX + 1))
-              VERSION="${DATE_VERSION}.${NEXT}"
-            fi
-          fi
+          VERSION=$(date -u +%Y.%m.%d.%H%M)
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "Version: ${VERSION}"
 
