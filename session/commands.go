@@ -4,13 +4,35 @@ import (
 	"fmt"
 	"honeypot/models"
 	"strings"
+	"time"
 )
 
-// ShellState holds per-session state.
+// ShellState holds per-session state. Each SSH session gets its own
+// instance with an independent filesystem clone and process table.
 type ShellState struct {
-	CWD  string
-	FS   *models.FSEntry
-	User string
+	CWD       string
+	FS        *models.FSEntry
+	User      string
+	Processes *ProcessTable
+	LogCh     chan<- models.SessionLog
+	SessionID string
+	IP        string
+	TTY       string
+	ShellPID  int
+}
+
+// SendLog sends a log entry through the session's log channel.
+func (s *ShellState) SendLog(command string) {
+	if s.LogCh == nil {
+		return
+	}
+	s.LogCh <- models.SessionLog{
+		Timestamp: time.Now().UTC(),
+		SessionID: s.SessionID,
+		IP:        s.IP,
+		Username:  s.User,
+		Command:   command,
+	}
 }
 
 // Prompt returns the shell prompt reflecting the current directory.
@@ -44,10 +66,8 @@ func init() {
 		"uname":    cmdUname,
 		"date":     staticCmd("Sat 14 Feb 2026 09:44:12 AM GMT"),
 		"uptime":   staticCmd(" 09:44:12 up 71 days, 22:31,  1 user,  load average: 0.08, 0.03, 0.01"),
-		"w": staticCmd(" 09:44:12 up 71 days, 22:31,  1 user,  load average: 0.08, 0.03, 0.01\n" +
-			"USER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT\n" +
-			"root     pts/0    -                09:22    0.00s  0.01s  0.00s w"),
-		"ps":    cmdPs,
+		"w":  cmdW,
+		"ps": cmdPs,
 		"free":  cmdFree,
 		"df":    cmdDf,
 		"env":   cmdEnv,
@@ -274,22 +294,33 @@ func cmdUname(args []string, state *ShellState) string {
 }
 
 func cmdPs(args []string, state *ShellState) string {
+	if state.Processes == nil {
+		return ""
+	}
+	full := false
 	for _, a := range args {
 		if strings.Contains(a, "aux") || strings.Contains(a, "ef") {
-			return "USER       PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND\n" +
-				"root         1  0.0  0.1  33552  8192 ?        Ss   Dec05   1:42 /sbin/init\n" +
-				"root       218  0.0  0.1  24284  5632 ?        Ss   Dec05   0:12 /lib/systemd/systemd-journald\n" +
-				"root       312  0.0  0.0  15420  4864 ?        Ss   Dec05   0:00 sshd: /usr/sbin/sshd\n" +
-				"avahi      398  0.0  0.0   7512  3328 ?        Ss   Dec05   0:22 avahi-daemon: running [raspberrypi.local]\n" +
-				"root      1284  0.0  0.0   7236  4032 pts/0    Ss   09:22   0:00 -bash\n" +
-				"root      1302  0.0  0.0   8892  3456 pts/0    R+   09:44   0:00 ps aux"
+			full = true
+			break
 		}
 	}
-	return "  PID TTY          TIME CMD\n" +
-		"    1 ?        00:01:42 systemd\n" +
-		"  312 ?        00:00:00 sshd\n" +
-		" 1284 pts/0    00:00:00 bash\n" +
-		" 1301 pts/0    00:00:00 ps"
+	// Temporarily add a "ps" process so it shows up in its own output.
+	cmdName := "ps"
+	if full {
+		cmdName = "ps aux"
+	}
+	pid, err := state.Processes.Add(state.User, state.TTY, "R+", "09:44", cmdName)
+	if err == nil {
+		defer state.Processes.Remove(pid)
+	}
+	return state.Processes.FormatPS(full)
+}
+
+func cmdW(args []string, state *ShellState) string {
+	if state.Processes == nil {
+		return ""
+	}
+	return state.Processes.FormatW()
 }
 
 func cmdFree(args []string, state *ShellState) string {

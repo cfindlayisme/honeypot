@@ -235,6 +235,11 @@ func BuildFS(embedFS fs.FS) *FSEntry {
 			EmptyFile("version", "-r--r--r--", "Feb 14 09:22"),
 			EmptyFile("meminfo", "-r--r--r--", "Feb 14 09:22"),
 			EmptyFile("uptime", "-r--r--r--", "Feb 14 09:22"),
+			Dir("sys", "dr-xr-xr-x", "Feb 14 09:22",
+				Dir("kernel", "dr-xr-xr-x", "Feb 14 09:22",
+					EmptyFile("pid_max", "-r--r--r--", "Feb 14 09:22"),
+				),
+			),
 		),
 		Dir("root", "drwx------", "Feb 14 09:22",
 			EmptyFile(".bashrc", "-rw-r--r--", "Apr 10  2021"),
@@ -297,6 +302,35 @@ func wireParents(entry *FSEntry) {
 			wireParents(c)
 		}
 	}
+}
+
+// CloneFS performs a deep copy of the filesystem tree so each session gets
+// an independent copy that can be mutated without affecting others.
+func CloneFS(root *FSEntry) *FSEntry {
+	clone := cloneEntry(root)
+	clone.parent = clone
+	wireParents(clone)
+	return clone
+}
+
+func cloneEntry(e *FSEntry) *FSEntry {
+	cp := &FSEntry{
+		Name:    e.Name,
+		IsDir:   e.IsDir,
+		Perm:    e.Perm,
+		Owner:   e.Owner,
+		Group:   e.Group,
+		Size:    e.Size,
+		ModTime: e.ModTime,
+		Content: e.Content,
+	}
+	if e.IsDir && e.Children != nil {
+		cp.Children = make(map[string]*FSEntry, len(e.Children))
+		for name, child := range e.Children {
+			cp.Children[name] = cloneEntry(child)
+		}
+	}
+	return cp
 }
 
 // loadContent walks the tree and reads matching files from the embedded FS.

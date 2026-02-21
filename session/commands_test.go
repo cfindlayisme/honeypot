@@ -21,10 +21,21 @@ func testFS() *models.FSEntry {
 }
 
 func newState() *ShellState {
+	logCh := make(chan models.SessionLog, 64)
+	// Drain log channel so sends never block.
+	go func() {
+		for range logCh {
+		}
+	}()
 	return &ShellState{
-		CWD:  "/root",
-		FS:   testFS(),
-		User: "root",
+		CWD:       "/root",
+		FS:        testFS(),
+		User:      "root",
+		Processes: NewProcessTable(),
+		LogCh:     logCh,
+		SessionID: "test-session",
+		IP:        "127.0.0.1",
+		TTY:       "pts/0",
 	}
 }
 
@@ -238,7 +249,7 @@ func TestStaticCommands(t *testing.T) {
 		{"uname -n", "raspberrypi"},
 		{"date", "2026"},
 		{"uptime", "up 71 days"},
-		{"ps", "systemd"},
+		{"ps", "/sbin/init"},
 		{"ps aux", "sshd"},
 		{"free", "Mem:"},
 		{"df", "/dev/mmcblk0p2"},
@@ -482,5 +493,61 @@ func TestCurlNoArgs(t *testing.T) {
 	out := Execute("curl", s)
 	if !strings.Contains(out, "try 'curl --help'") {
 		t.Errorf("curl no args: %q", out)
+	}
+}
+
+// --- Process-table-aware command tests ---
+
+func TestPsShowsShellProcess(t *testing.T) {
+	s := newState()
+	// Simulate the shell being registered (as ServeShell does).
+	pid, err := s.Processes.Add("root", "pts/0", "Ss", "09:22", "-bash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Processes.Remove(pid)
+
+	out := Execute("ps aux", s)
+	if !strings.Contains(out, "-bash") {
+		t.Errorf("ps aux missing -bash: %q", out)
+	}
+	// ps aux should also show itself temporarily.
+	if !strings.Contains(out, "ps aux") {
+		t.Errorf("ps aux should show itself: %q", out)
+	}
+}
+
+func TestPsTemporaryProcessCleanup(t *testing.T) {
+	s := newState()
+	initial := len(s.Processes.List())
+
+	// Running ps should add then remove the temporary process.
+	Execute("ps aux", s)
+
+	after := len(s.Processes.List())
+	if after != initial {
+		t.Errorf("ps left behind a process: before=%d after=%d", initial, after)
+	}
+}
+
+func TestWShowsSessions(t *testing.T) {
+	s := newState()
+	pid, _ := s.Processes.Add("root", "pts/0", "Ss", "09:22", "-bash")
+	defer s.Processes.Remove(pid)
+
+	out := Execute("w", s)
+	if !strings.Contains(out, "pts/0") {
+		t.Errorf("w missing session: %q", out)
+	}
+	if !strings.Contains(out, "root") {
+		t.Errorf("w missing user: %q", out)
+	}
+}
+
+func TestWNoSessionsStillShowsHeader(t *testing.T) {
+	s := newState()
+	out := Execute("w", s)
+	if !strings.Contains(out, "USER") || !strings.Contains(out, "TTY") {
+		t.Errorf("w missing header: %q", out)
 	}
 }

@@ -48,6 +48,14 @@ func (l *Logger) Log(sessionID, ip, username, command string) error {
 	})
 }
 
+// LogEntry writes a pre-built SessionLog entry. This is used by the
+// log-drain goroutine that reads from a session's log channel.
+func (l *Logger) LogEntry(entry SessionLog) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.enc.Encode(entry)
+}
+
 // Close closes the underlying log file.
 func (l *Logger) Close() error {
 	return l.file.Close()

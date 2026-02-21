@@ -3,11 +3,16 @@ package session
 import (
 	"io"
 	"strings"
+	"time"
 
 	"honeypot/models"
 
 	"golang.org/x/crypto/ssh"
 )
+
+// IdleTimeout is the maximum duration a session can be idle before being
+// automatically disconnected.
+const IdleTimeout = 10 * time.Minute
 
 // motd reads /etc/motd from the virtual filesystem and converts line endings for PTY output.
 func motd(state *ShellState) string {
@@ -19,8 +24,9 @@ func motd(state *ShellState) string {
 }
 
 // HandleSession dispatches SSH session requests (pty-req, shell, exec).
-func HandleSession(channel ssh.Channel, requests <-chan *ssh.Request, sessionID, ip, user string, logger *models.Logger, state *ShellState) {
-	defer channel.Close()
+// It no longer takes a logger; logging goes through state.LogCh.
+func HandleSession(channel ssh.Channel, requests <-chan *ssh.Request, state *ShellState) {
+	defer cleanupSession(channel, state)
 
 	for req := range requests {
 		switch req.Type {
@@ -30,13 +36,13 @@ func HandleSession(channel ssh.Channel, requests <-chan *ssh.Request, sessionID,
 			req.Reply(true, nil)
 		case "shell":
 			req.Reply(true, nil)
-			ServeShell(channel, sessionID, ip, state, logger)
+			ServeShell(channel, state)
 			return
 		case "exec":
 			req.Reply(true, nil)
 			if len(req.Payload) > 4 {
 				cmd := string(req.Payload[4:])
-				logger.Log(sessionID, ip, state.User, cmd)
+				state.SendLog(cmd)
 				response := Execute(cmd, state)
 				if response != "" {
 					io.WriteString(channel, response+"\n")
@@ -49,8 +55,27 @@ func HandleSession(channel ssh.Channel, requests <-chan *ssh.Request, sessionID,
 	}
 }
 
+// cleanupSession handles orderly teardown: removes the shell process from
+// the process table, logs the disconnect, and closes the channel.
+func cleanupSession(channel ssh.Channel, state *ShellState) {
+	if state.ShellPID > 0 && state.Processes != nil {
+		state.Processes.Remove(state.ShellPID)
+	}
+	state.SendLog("<disconnected>")
+	channel.Close()
+}
+
 // ServeShell runs an interactive PTY shell session, reading raw bytes.
-func ServeShell(channel ssh.Channel, sessionID, ip string, state *ShellState, logger *models.Logger) {
+// It enforces an idle timeout of IdleTimeout.
+func ServeShell(channel ssh.Channel, state *ShellState) {
+	// Register the shell process.
+	if state.Processes != nil {
+		pid, err := state.Processes.Add(state.User, state.TTY, "Ss", "09:22", "-bash")
+		if err == nil {
+			state.ShellPID = pid
+		}
+	}
+
 	io.WriteString(channel, motd(state))
 	io.WriteString(channel, state.Prompt())
 
@@ -58,66 +83,102 @@ func ServeShell(channel ssh.Channel, sessionID, ip string, state *ShellState, lo
 	var lineBuf []byte
 	buf := make([]byte, 1)
 
-	for {
-		n, err := channel.Read(buf)
-		if err != nil {
-			return
-		}
-		if n == 0 {
-			continue
-		}
-		b := buf[0]
+	// readCh delivers bytes or errors from a background reader goroutine.
+	type readResult struct {
+		b   byte
+		err error
+	}
+	readCh := make(chan readResult, 1)
 
-		switch {
-		case b == '\r' || b == '\n':
-			io.WriteString(channel, "\r\n")
-
-			line := strings.TrimSpace(string(lineBuf))
-			lineBuf = lineBuf[:0]
-
-			if line == "" {
-				io.WriteString(channel, state.Prompt())
-				continue
-			}
-
-			logger.Log(sessionID, ip, state.User, line)
-
-			if line == "exit" || line == "logout" {
-				io.WriteString(channel, "logout\r\n")
+	go func() {
+		for {
+			n, err := channel.Read(buf)
+			if err != nil {
+				readCh <- readResult{err: err}
 				return
 			}
-
-			response := Execute(line, state)
-			if response != "" {
-				response = strings.ReplaceAll(response, "\n", "\r\n")
-				io.WriteString(channel, response+"\r\n")
+			if n > 0 {
+				readCh <- readResult{b: buf[0]}
 			}
-			io.WriteString(channel, state.Prompt())
+		}
+	}()
 
-		case b == 127 || b == '\b':
-			if len(lineBuf) > 0 {
-				lineBuf = lineBuf[:len(lineBuf)-1]
-				io.WriteString(channel, "\b \b")
-			}
+	timer := time.NewTimer(IdleTimeout)
+	defer timer.Stop()
 
-		case b == 3:
-			lineBuf = lineBuf[:0]
-			io.WriteString(channel, "^C\r\n"+state.Prompt())
-
-		case b == 4:
-			logger.Log(sessionID, ip, state.User, "<ctrl-d>")
-			io.WriteString(channel, "logout\r\n")
+	for {
+		select {
+		case <-timer.C:
+			state.SendLog("<idle-timeout>")
+			io.WriteString(channel, "\r\nConnection timed out.\r\n")
 			return
 
-		case b == 21:
-			for range lineBuf {
-				io.WriteString(channel, "\b \b")
+		case res := <-readCh:
+			if res.err != nil {
+				return
 			}
-			lineBuf = lineBuf[:0]
+			// Reset idle timer on any input.
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(IdleTimeout)
 
-		case b >= 32:
-			lineBuf = append(lineBuf, b)
-			channel.Write([]byte{b})
+			b := res.b
+
+			switch {
+			case b == '\r' || b == '\n':
+				io.WriteString(channel, "\r\n")
+
+				line := strings.TrimSpace(string(lineBuf))
+				lineBuf = lineBuf[:0]
+
+				if line == "" {
+					io.WriteString(channel, state.Prompt())
+					continue
+				}
+
+				state.SendLog(line)
+
+				if line == "exit" || line == "logout" {
+					io.WriteString(channel, "logout\r\n")
+					return
+				}
+
+				response := Execute(line, state)
+				if response != "" {
+					response = strings.ReplaceAll(response, "\n", "\r\n")
+					io.WriteString(channel, response+"\r\n")
+				}
+				io.WriteString(channel, state.Prompt())
+
+			case b == 127 || b == '\b':
+				if len(lineBuf) > 0 {
+					lineBuf = lineBuf[:len(lineBuf)-1]
+					io.WriteString(channel, "\b \b")
+				}
+
+			case b == 3:
+				lineBuf = lineBuf[:0]
+				io.WriteString(channel, "^C\r\n"+state.Prompt())
+
+			case b == 4:
+				state.SendLog("<ctrl-d>")
+				io.WriteString(channel, "logout\r\n")
+				return
+
+			case b == 21:
+				for range lineBuf {
+					io.WriteString(channel, "\b \b")
+				}
+				lineBuf = lineBuf[:0]
+
+			case b >= 32:
+				lineBuf = append(lineBuf, b)
+				channel.Write([]byte{b})
+			}
 		}
 	}
 }

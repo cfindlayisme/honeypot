@@ -19,6 +19,9 @@ type Server struct {
 	config  *ssh.ServerConfig
 	logger  *models.Logger
 	embedFS fs.FS
+	// baseFS is the template filesystem built once at startup.
+	// Each session gets a deep clone via models.CloneFS.
+	baseFS *models.FSEntry
 }
 
 // NewServer creates a new SSH honeypot server.
@@ -40,6 +43,7 @@ func NewServer(hostKey ssh.Signer, logger *models.Logger, embedFS fs.FS) *Server
 		config:  config,
 		logger:  logger,
 		embedFS: embedFS,
+		baseFS:  models.BuildFS(embedFS),
 	}
 }
 
@@ -62,7 +66,8 @@ func (s *Server) ListenAndServe(addr string) error {
 }
 
 // HandleConnection processes a single TCP connection through the SSH handshake
-// and dispatches session channels.
+// and dispatches session channels. Each channel gets its own goroutine with an
+// independent filesystem clone, process table, and log channel.
 func (s *Server) HandleConnection(tcpConn net.Conn) {
 	defer tcpConn.Close()
 
@@ -79,6 +84,7 @@ func (s *Server) HandleConnection(tcpConn net.Conn) {
 	s.logger.Log(sessionID, remoteIP, sshConn.User(), "<connected>")
 	go ssh.DiscardRequests(reqs)
 
+	ttyCounter := 0
 	for newChan := range chans {
 		if newChan.ChannelType() != "session" {
 			newChan.Reject(ssh.UnknownChannelType, "unsupported channel type")
@@ -90,12 +96,35 @@ func (s *Server) HandleConnection(tcpConn net.Conn) {
 			return
 		}
 
+		tty := fmt.Sprintf("pts/%d", ttyCounter)
+		ttyCounter++
+
+		// Per-session log channel with a drain goroutine.
+		logCh := make(chan models.SessionLog, 64)
+		go drainLogs(logCh, s.logger)
+
 		state := &session.ShellState{
-			CWD:  "/root",
-			FS:   models.BuildFS(s.embedFS),
-			User: sshConn.User(),
+			CWD:       "/root",
+			FS:        models.CloneFS(s.baseFS),
+			User:      sshConn.User(),
+			Processes: session.NewProcessTable(),
+			LogCh:     logCh,
+			SessionID: sessionID,
+			IP:        remoteIP,
+			TTY:       tty,
 		}
-		go session.HandleSession(channel, requests, sessionID, remoteIP, sshConn.User(), s.logger, state)
+		go func() {
+			session.HandleSession(channel, requests, state)
+			close(logCh)
+		}()
+	}
+}
+
+// drainLogs reads log entries from a session's channel and writes them
+// to the shared logger. It returns when the channel is closed.
+func drainLogs(ch <-chan models.SessionLog, logger *models.Logger) {
+	for entry := range ch {
+		logger.LogEntry(entry)
 	}
 }
 

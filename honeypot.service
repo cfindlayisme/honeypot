@@ -1,0 +1,22 @@
+[Unit]
+Description=SSH Honeypot
+After=network.target
+Documentation=https://github.com/cfindlayisme/honepot
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/honeypot
+WorkingDirectory=/var/lib/honeypot
+User=honeypot
+Group=honeypot
+Restart=on-failure
+RestartSec=5
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/honeypot
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

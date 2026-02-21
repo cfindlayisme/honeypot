@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    remove|upgrade)
+        systemctl stop honeypot.service || true
+        systemctl disable honeypot.service || true
+        ;;
+esac
+
+exit 0

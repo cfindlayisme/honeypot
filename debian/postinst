@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    configure)
+        if ! getent group honeypot >/dev/null 2>&1; then
+            groupadd --system honeypot
+        fi
+        if ! getent passwd honeypot >/dev/null 2>&1; then
+            useradd --system --no-create-home --home-dir /var/lib/honeypot \
+                --shell /usr/sbin/nologin --gid honeypot honeypot
+        fi
+
+        mkdir -p /var/lib/honeypot
+        chown honeypot:honeypot /var/lib/honeypot
+        chmod 750 /var/lib/honeypot
+
+        systemctl daemon-reload
+        systemctl enable honeypot.service
+        systemctl start honeypot.service
+        ;;
+esac
+
+exit 0

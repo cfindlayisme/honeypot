@@ -40,10 +40,17 @@ func TestBuildFSLoadsEmbeddedContent(t *testing.T) {
 }
 
 func TestExecuteWithFS(t *testing.T) {
+	logCh := make(chan models.SessionLog, 64)
+	go func() { for range logCh {} }()
 	state := &session.ShellState{
-		CWD:  "/root",
-		FS:   models.BuildFS(rootFS),
-		User: "root",
+		CWD:       "/root",
+		FS:        models.BuildFS(rootFS),
+		User:      "root",
+		Processes: session.NewProcessTable(),
+		LogCh:     logCh,
+		SessionID: "test",
+		IP:        "127.0.0.1",
+		TTY:       "pts/0",
 	}
 
 	// ls /etc should list children

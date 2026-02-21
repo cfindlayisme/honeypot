@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    purge)
+        rm -rf /var/lib/honeypot
+        if getent passwd honeypot >/dev/null 2>&1; then
+            userdel honeypot
+        fi
+        if getent group honeypot >/dev/null 2>&1; then
+            groupdel honeypot
+        fi
+        systemctl daemon-reload
+        ;;
+esac
+
+exit 0
