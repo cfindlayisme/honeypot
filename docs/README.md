@@ -21,7 +21,7 @@ models/          — FSEntry virtual filesystem tree, JSON-lines logger
 - **BuildFS(embed.FS)**: Constructs the full Pi filesystem and loads content from embedded files
 - **Resolve()**: Path resolution with `.` / `..` / relative support
 - **FormatLS()**: Generates realistic `ls` / `ls -la` output
-- **Logger**: Thread-safe JSON-lines logger (timestamp, IP, username, command)
+- **Logger**: Thread-safe JSON-lines logger (timestamp, session_id, IP, username, command)
 
 ### `session`
 - **ShellState**: Per-session state (CWD, filesystem root, user)
@@ -60,8 +60,10 @@ ssh root@localhost -p 2222   # password: root
 All commands are logged to `honeypot.log` as JSON-lines:
 
 ```json
-{"timestamp":"2026-02-14T09:44:12Z","ip":"192.168.1.100","username":"root","command":"cat /etc/passwd"}
+{"timestamp":"2026-02-14T09:44:12Z","session_id":"a1b2c3d4-e5f6-7890-abcd-ef1234567890","ip":"192.168.1.100","username":"root","command":"cat /etc/passwd"}
 ```
+
+Each SSH connection is assigned a UUID v4 session ID, so all commands from the same session can be correlated.
 
 ## Supported Commands
 

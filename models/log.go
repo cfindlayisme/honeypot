@@ -10,6 +10,7 @@ import (
 // SessionLog records a single command executed by an attacker.
 type SessionLog struct {
 	Timestamp time.Time `json:"timestamp"`
+	SessionID string    `json:"session_id"`
 	IP        string    `json:"ip"`
 	Username  string    `json:"username"`
 	Command   string    `json:"command"`
@@ -35,11 +36,12 @@ func NewLogger(path string) (*Logger, error) {
 }
 
 // Log writes a single session event.
-func (l *Logger) Log(ip, username, command string) error {
+func (l *Logger) Log(sessionID, ip, username, command string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.enc.Encode(SessionLog{
 		Timestamp: time.Now().UTC(),
+		SessionID: sessionID,
 		IP:        ip,
 		Username:  username,
 		Command:   command,

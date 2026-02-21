@@ -10,6 +10,7 @@ import (
 	"honeypot/session"
 	"honeypot/translations"
 
+	"github.com/google/uuid"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -66,6 +67,7 @@ func (s *Server) HandleConnection(tcpConn net.Conn) {
 	defer tcpConn.Close()
 
 	remoteIP := ExtractIP(tcpConn.RemoteAddr().String())
+	sessionID := uuid.New().String()
 
 	sshConn, chans, reqs, err := ssh.NewServerConn(tcpConn, s.config)
 	if err != nil {
@@ -74,7 +76,7 @@ func (s *Server) HandleConnection(tcpConn net.Conn) {
 	}
 	defer sshConn.Close()
 
-	s.logger.Log(remoteIP, sshConn.User(), "<connected>")
+	s.logger.Log(sessionID, remoteIP, sshConn.User(), "<connected>")
 	go ssh.DiscardRequests(reqs)
 
 	for newChan := range chans {
@@ -93,7 +95,7 @@ func (s *Server) HandleConnection(tcpConn net.Conn) {
 			FS:   models.BuildFS(s.embedFS),
 			User: sshConn.User(),
 		}
-		go session.HandleSession(channel, requests, remoteIP, sshConn.User(), s.logger, state)
+		go session.HandleSession(channel, requests, sessionID, remoteIP, sshConn.User(), s.logger, state)
 	}
 }
 

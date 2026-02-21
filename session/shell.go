@@ -21,7 +21,7 @@ const Banner = "" +
 	"Last login: Sat Feb 14 09:22:17 2026 from 192.168.1.5\r\n"
 
 // HandleSession dispatches SSH session requests (pty-req, shell, exec).
-func HandleSession(channel ssh.Channel, requests <-chan *ssh.Request, ip, user string, logger *models.Logger, state *ShellState) {
+func HandleSession(channel ssh.Channel, requests <-chan *ssh.Request, sessionID, ip, user string, logger *models.Logger, state *ShellState) {
 	defer channel.Close()
 
 	for req := range requests {
@@ -32,13 +32,13 @@ func HandleSession(channel ssh.Channel, requests <-chan *ssh.Request, ip, user s
 			req.Reply(true, nil)
 		case "shell":
 			req.Reply(true, nil)
-			ServeShell(channel, ip, state, logger)
+			ServeShell(channel, sessionID, ip, state, logger)
 			return
 		case "exec":
 			req.Reply(true, nil)
 			if len(req.Payload) > 4 {
 				cmd := string(req.Payload[4:])
-				logger.Log(ip, state.User, cmd)
+				logger.Log(sessionID, ip, state.User, cmd)
 				response := Execute(cmd, state)
 				if response != "" {
 					io.WriteString(channel, response+"\n")
@@ -52,7 +52,7 @@ func HandleSession(channel ssh.Channel, requests <-chan *ssh.Request, ip, user s
 }
 
 // ServeShell runs an interactive PTY shell session, reading raw bytes.
-func ServeShell(channel ssh.Channel, ip string, state *ShellState, logger *models.Logger) {
+func ServeShell(channel ssh.Channel, sessionID, ip string, state *ShellState, logger *models.Logger) {
 	io.WriteString(channel, Banner)
 	io.WriteString(channel, state.Prompt())
 
@@ -82,7 +82,7 @@ func ServeShell(channel ssh.Channel, ip string, state *ShellState, logger *model
 				continue
 			}
 
-			logger.Log(ip, state.User, line)
+			logger.Log(sessionID, ip, state.User, line)
 
 			if line == "exit" || line == "logout" {
 				io.WriteString(channel, "logout\r\n")
@@ -107,7 +107,7 @@ func ServeShell(channel ssh.Channel, ip string, state *ShellState, logger *model
 			io.WriteString(channel, "^C\r\n"+state.Prompt())
 
 		case b == 4:
-			logger.Log(ip, state.User, "<ctrl-d>")
+			logger.Log(sessionID, ip, state.User, "<ctrl-d>")
 			io.WriteString(channel, "logout\r\n")
 			return
 
