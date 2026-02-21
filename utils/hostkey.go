@@ -8,6 +8,8 @@ import (
 	"log"
 	"os"
 
+	"honeypot/translations"
+
 	"golang.org/x/crypto/ssh"
 )
 
@@ -23,7 +25,7 @@ func LoadOrGenerateHostKey(path string) (ssh.Signer, error) {
 		return nil, err
 	}
 
-	log.Printf("host key not found at %s, generating new ed25519 key", path)
+	log.Println(translations.T("hostkey.not_found", path))
 
 	_, privKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -44,6 +46,6 @@ func LoadOrGenerateHostKey(path string) (ssh.Signer, error) {
 		return nil, err
 	}
 
-	log.Printf("wrote new host key to %s", path)
+	log.Println(translations.T("hostkey.written", path))
 	return ssh.ParsePrivateKey(pemBlock)
 }

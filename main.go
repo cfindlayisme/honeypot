@@ -5,6 +5,7 @@ import (
 
 	"honeypot/models"
 	"honeypot/networking"
+	"honeypot/translations"
 	"honeypot/utils"
 )
 
@@ -17,13 +18,13 @@ const (
 func main() {
 	logger, err := models.NewLogger(logFilePath)
 	if err != nil {
-		log.Fatalf("failed to open log file: %v", err)
+		log.Fatal(translations.T("main.log_file_error", err))
 	}
 	defer logger.Close()
 
 	hostKey, err := utils.LoadOrGenerateHostKey(hostKeyPath)
 	if err != nil {
-		log.Fatalf("host key error: %v", err)
+		log.Fatal(translations.T("main.hostkey_error", err))
 	}
 
 	server := networking.NewServer(hostKey, logger, rootFS)

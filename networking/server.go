@@ -8,6 +8,7 @@ import (
 
 	"honeypot/models"
 	"honeypot/session"
+	"honeypot/translations"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -24,10 +25,10 @@ func NewServer(hostKey ssh.Signer, logger *models.Logger, embedFS fs.FS) *Server
 	config := &ssh.ServerConfig{
 		PasswordCallback: func(conn ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
 			if conn.User() == "root" && string(password) == "root" {
-				log.Printf("login accepted from %s (user=%s)", conn.RemoteAddr(), conn.User())
+				log.Println(translations.T("server.login_accepted", conn.RemoteAddr(), conn.User()))
 				return nil, nil
 			}
-			log.Printf("login rejected from %s (user=%s)", conn.RemoteAddr(), conn.User())
+			log.Println(translations.T("server.login_rejected", conn.RemoteAddr(), conn.User()))
 			return nil, fmt.Errorf("password rejected for %q", conn.User())
 		},
 		ServerVersion: "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3",
@@ -47,12 +48,12 @@ func (s *Server) ListenAndServe(addr string) error {
 	if err != nil {
 		return fmt.Errorf("failed to listen on %s: %w", addr, err)
 	}
-	log.Printf("honeypot listening on %s", addr)
+	log.Println(translations.T("server.listening", addr))
 
 	for {
 		tcpConn, err := listener.Accept()
 		if err != nil {
-			log.Printf("failed to accept connection: %v", err)
+			log.Println(translations.T("server.accept_failed", err))
 			continue
 		}
 		go s.HandleConnection(tcpConn)
@@ -68,7 +69,7 @@ func (s *Server) HandleConnection(tcpConn net.Conn) {
 
 	sshConn, chans, reqs, err := ssh.NewServerConn(tcpConn, s.config)
 	if err != nil {
-		log.Printf("ssh handshake failed from %s: %v", remoteIP, err)
+		log.Println(translations.T("server.handshake_failed", remoteIP, err))
 		return
 	}
 	defer sshConn.Close()
@@ -83,7 +84,7 @@ func (s *Server) HandleConnection(tcpConn net.Conn) {
 		}
 		channel, requests, err := newChan.Accept()
 		if err != nil {
-			log.Printf("could not accept channel: %v", err)
+			log.Println(translations.T("server.channel_error", err))
 			return
 		}
 
