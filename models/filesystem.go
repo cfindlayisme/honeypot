@@ -209,6 +209,7 @@ func BuildFS(embedFS fs.FS) *FSEntry {
 			EmptyFile("resolv.conf", "-rw-r--r--", "Dec  5 11:30"),
 			EmptyFile("fstab", "-rw-r--r--", "Dec  5 11:30"),
 			EmptyFile("crontab", "-rw-r--r--", "Dec  5 11:30"),
+			EmptyFile("motd", "-rw-r--r--", "Dec  5 11:30"),
 			Dir("ssh", "drwxr-xr-x", "Dec  5 11:30",
 				EmptyFile("sshd_config", "-rw-r--r--", "Dec  5 11:30"),
 			),

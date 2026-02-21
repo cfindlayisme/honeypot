@@ -9,16 +9,14 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const Banner = "" +
-	"Linux raspberrypi 6.1.0-rpi7-rpi-v8 #1 SMP PREEMPT Debian 1:6.1.63-1+rpt1 (2023-11-24) aarch64\r\n" +
-	"\r\n" +
-	"The programs included with the Debian GNU/Linux system are free software;\r\n" +
-	"the exact distribution terms for each program are described in the\r\n" +
-	"individual files in /usr/share/doc/*/copyright.\r\n" +
-	"\r\n" +
-	"Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent\r\n" +
-	"permitted by applicable law.\r\n" +
-	"Last login: Sat Feb 14 09:22:17 2026 from 192.168.1.5\r\n"
+// motd reads /etc/motd from the virtual filesystem and converts line endings for PTY output.
+func motd(state *ShellState) string {
+	entry := models.Resolve(state.FS, "/", "/etc/motd")
+	if entry == nil || entry.Content == "" {
+		return ""
+	}
+	return strings.ReplaceAll(entry.Content, "\n", "\r\n")
+}
 
 // HandleSession dispatches SSH session requests (pty-req, shell, exec).
 func HandleSession(channel ssh.Channel, requests <-chan *ssh.Request, sessionID, ip, user string, logger *models.Logger, state *ShellState) {
@@ -53,7 +51,7 @@ func HandleSession(channel ssh.Channel, requests <-chan *ssh.Request, sessionID,
 
 // ServeShell runs an interactive PTY shell session, reading raw bytes.
 func ServeShell(channel ssh.Channel, sessionID, ip string, state *ShellState, logger *models.Logger) {
-	io.WriteString(channel, Banner)
+	io.WriteString(channel, motd(state))
 	io.WriteString(channel, state.Prompt())
 
 	// Read raw bytes — PTY mode sends one keystroke at a time.
