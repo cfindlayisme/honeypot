@@ -14,6 +14,12 @@ import (
 // automatically disconnected.
 const IdleTimeout = 10 * time.Minute
 
+// MaxLineLength is the maximum number of bytes the shell will buffer for a
+// single input line. Beyond this limit further bytes are silently dropped,
+// preventing an attacker from exhausting memory by sending data without
+// newlines.
+const MaxLineLength = 64 * 1024
+
 // motd reads /etc/motd from the virtual filesystem and converts line endings for PTY output.
 func motd(state *ShellState) string {
 	entry := models.Resolve(state.FS, "/", "/etc/motd")
@@ -176,8 +182,10 @@ func ServeShell(channel ssh.Channel, state *ShellState) {
 				lineBuf = lineBuf[:0]
 
 			case b >= 32:
-				lineBuf = append(lineBuf, b)
-				channel.Write([]byte{b})
+				if len(lineBuf) < MaxLineLength {
+					lineBuf = append(lineBuf, b)
+					channel.Write([]byte{b})
+				}
 			}
 		}
 	}

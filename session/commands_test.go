@@ -317,8 +317,8 @@ func TestExecuteVeryLongCommand(t *testing.T) {
 
 func TestExecuteLongArguments(t *testing.T) {
 	s := newState()
-	// echo with a 100KB argument.
-	longArg := strings.Repeat("B", 100_000)
+	// echo with a large argument within MaxCommandLength.
+	longArg := strings.Repeat("B", MaxCommandLength-10)
 	out := Execute("echo "+longArg, s)
 	if out != longArg {
 		t.Errorf("echo long arg length: got %d, want %d", len(out), len(longArg))

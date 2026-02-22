@@ -119,11 +119,20 @@ func init() {
 	}
 }
 
+// MaxCommandLength is the maximum number of bytes accepted for a single
+// command line. Lines longer than this are rejected, matching the behaviour
+// of real shells that cap ARG_MAX.
+const MaxCommandLength = 64 * 1024
+
 // Execute parses and runs a command line.
 func Execute(cmdLine string, state *ShellState) string {
 	cmdLine = strings.TrimSpace(cmdLine)
 	if cmdLine == "" {
 		return ""
+	}
+
+	if len(cmdLine) > MaxCommandLength {
+		return translations.T("cmd.not_found", cmdLine[:20]+"...")
 	}
 
 	parts := strings.Fields(cmdLine)

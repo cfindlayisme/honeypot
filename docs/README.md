@@ -28,9 +28,9 @@ models/          — FSEntry virtual filesystem tree, CloneFS, JSON-lines logger
 ### `session`
 - **ShellState**: Per-session state (CWD, filesystem root, user, process table, log channel, session metadata)
 - **ProcessTable**: Thread-safe fake process table tracking system daemons and user commands, with a per-session 128KB memory budget
-- **ServeShell()**: PTY byte-by-byte input loop (handles Enter, Backspace, Ctrl-C/D/U) with 10-minute idle timeout
+- **ServeShell()**: PTY byte-by-byte input loop (handles Enter, Backspace, Ctrl-C/D/U) with 10-minute idle timeout and 64KB line buffer limit
 - **HandleSession()**: SSH request dispatcher (pty-req, shell, exec) with clean teardown
-- **Execute()**: Command parser and handler dispatch
+- **Execute()**: Command parser and handler dispatch (enforces a 64KB max command length)
 - **Command handlers**: `ls`, `cat`, `cd`, `pwd`, `echo`, `uname`, `ps`, `free`, `df`, `env`, `ip`, `ifconfig`, `lscpu`, `lsblk`, `vcgencmd`, `wget`, `curl`, `history`, `w`, and more
 
 ### `networking`
@@ -46,6 +46,7 @@ Each SSH session channel runs in its own goroutine with:
 - **Log channel**: A buffered `chan models.SessionLog` sends log entries to a drain goroutine that writes to the shared logger, keeping I/O off the session goroutine
 - **Clean teardown**: On disconnect (normal exit, Ctrl-D, idle timeout, or network error), the shell process is removed from the process table, a `<disconnected>` event is logged, and the channel is closed
 - **Idle timeout**: Sessions are automatically disconnected after 10 minutes of inactivity
+- **Input limits**: Line buffer capped at 64KB (prevents memory exhaustion from data without newlines) and command length capped at 64KB
 
 ## Fake Filesystem
 
