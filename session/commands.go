@@ -111,8 +111,11 @@ func init() {
 		"rmdir": readOnlyCmd,
 		"mv":    readOnlyCmd,
 		"cp":    readOnlyCmd,
-		"wget":  cmdWget,
-		"curl":  cmdCurl,
+		"wget":    cmdWget,
+		"curl":    cmdCurl,
+		"whereis": cmdWhereis,
+		"which":   cmdWhich,
+		"type":    cmdType,
 	}
 }
 
@@ -415,6 +418,93 @@ func cmdVcgencmd(args []string, state *ShellState) string {
 	default:
 		return fmt.Sprintf("error=1 error_msg=\"Unknown command\"")
 	}
+}
+
+// whereisBinDirs lists the directories whereis searches for binaries.
+var whereisBinDirs = []string{
+	"/usr/bin", "/usr/sbin", "/bin", "/sbin",
+	"/usr/local/bin", "/usr/local/sbin",
+}
+
+func cmdWhereis(args []string, state *ShellState) string {
+	if len(args) == 0 {
+		return translations.T("cmd.whereis_no_name")
+	}
+
+	var results []string
+	for _, name := range args {
+		if strings.HasPrefix(name, "-") {
+			continue
+		}
+		var found []string
+		for _, dir := range whereisBinDirs {
+			entry := models.Resolve(state.FS, "/", dir+"/"+name)
+			if entry != nil && !entry.IsDir {
+				found = append(found, dir+"/"+name)
+			}
+		}
+		results = append(results, name+": "+strings.Join(found, " "))
+	}
+	return strings.Join(results, "\n")
+}
+
+func cmdWhich(args []string, state *ShellState) string {
+	if len(args) == 0 {
+		return ""
+	}
+
+	var results []string
+	for _, name := range args {
+		if strings.HasPrefix(name, "-") {
+			continue
+		}
+		found := false
+		for _, dir := range whereisBinDirs {
+			entry := models.Resolve(state.FS, "/", dir+"/"+name)
+			if entry != nil && !entry.IsDir {
+				results = append(results, dir+"/"+name)
+				found = true
+				break
+			}
+		}
+		if !found {
+			results = append(results, fmt.Sprintf("%s not found", name))
+		}
+	}
+	return strings.Join(results, "\n")
+}
+
+func cmdType(args []string, state *ShellState) string {
+	if len(args) == 0 {
+		return ""
+	}
+
+	// Bash builtins that type should recognize.
+	builtins := map[string]bool{
+		"cd": true, "echo": true, "pwd": true, "exit": true,
+		"logout": true, "history": true, "type": true,
+	}
+
+	var results []string
+	for _, name := range args {
+		if builtins[name] {
+			results = append(results, fmt.Sprintf("%s is a shell builtin", name))
+			continue
+		}
+		found := false
+		for _, dir := range whereisBinDirs {
+			entry := models.Resolve(state.FS, "/", dir+"/"+name)
+			if entry != nil && !entry.IsDir {
+				results = append(results, fmt.Sprintf("%s is %s/%s", name, dir, name))
+				found = true
+				break
+			}
+		}
+		if !found {
+			results = append(results, translations.T("cmd.not_found", name))
+		}
+	}
+	return strings.Join(results, "\n")
 }
 
 func cmdWget(args []string, state *ShellState) string {

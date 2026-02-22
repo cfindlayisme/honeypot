@@ -611,6 +611,116 @@ func TestLsLongBinShowsExecutable(t *testing.T) {
 	}
 }
 
+// --- whereis / which / type tests ---
+
+func TestWhereisFindsCommand(t *testing.T) {
+	s := newState()
+	out := Execute("whereis ls", s)
+	if !strings.Contains(out, "ls:") {
+		t.Errorf("whereis ls missing prefix: %q", out)
+	}
+	if !strings.Contains(out, "/usr/bin/ls") {
+		t.Errorf("whereis ls missing /usr/bin/ls: %q", out)
+	}
+}
+
+func TestWhereisMultipleResults(t *testing.T) {
+	s := newState()
+	out := Execute("whereis ifconfig", s)
+	if !strings.Contains(out, "/usr/sbin/ifconfig") {
+		t.Errorf("whereis ifconfig missing /usr/sbin/ifconfig: %q", out)
+	}
+	if !strings.Contains(out, "/sbin/ifconfig") {
+		t.Errorf("whereis ifconfig missing /sbin/ifconfig: %q", out)
+	}
+}
+
+func TestWhereisNotFound(t *testing.T) {
+	s := newState()
+	out := Execute("whereis nonexistent", s)
+	// Should show "nonexistent:" with no paths.
+	if out != "nonexistent: " {
+		t.Errorf("whereis nonexistent: %q", out)
+	}
+}
+
+func TestWhereisNoArgs(t *testing.T) {
+	s := newState()
+	out := Execute("whereis", s)
+	if !strings.Contains(out, "no command name") {
+		t.Errorf("whereis no args: %q", out)
+	}
+}
+
+func TestWhereisMultipleCommands(t *testing.T) {
+	s := newState()
+	out := Execute("whereis ls cat", s)
+	if !strings.Contains(out, "ls:") || !strings.Contains(out, "cat:") {
+		t.Errorf("whereis multiple: %q", out)
+	}
+}
+
+func TestWhichFindsCommand(t *testing.T) {
+	s := newState()
+	out := Execute("which ls", s)
+	if out != "/usr/bin/ls" {
+		t.Errorf("which ls = %q, want /usr/bin/ls", out)
+	}
+}
+
+func TestWhichSbinCommand(t *testing.T) {
+	s := newState()
+	out := Execute("which ifconfig", s)
+	if out != "/usr/sbin/ifconfig" {
+		t.Errorf("which ifconfig = %q, want /usr/sbin/ifconfig", out)
+	}
+}
+
+func TestWhichNotFound(t *testing.T) {
+	s := newState()
+	out := Execute("which nonexistent", s)
+	if !strings.Contains(out, "not found") {
+		t.Errorf("which nonexistent: %q", out)
+	}
+}
+
+func TestTypeBuiltin(t *testing.T) {
+	s := newState()
+	out := Execute("type cd", s)
+	if !strings.Contains(out, "shell builtin") {
+		t.Errorf("type cd: %q", out)
+	}
+}
+
+func TestTypeExternal(t *testing.T) {
+	s := newState()
+	out := Execute("type ls", s)
+	if !strings.Contains(out, "/usr/bin/ls") {
+		t.Errorf("type ls: %q", out)
+	}
+}
+
+func TestTypeNotFound(t *testing.T) {
+	s := newState()
+	out := Execute("type nonexistent", s)
+	if !strings.Contains(out, "not found") {
+		t.Errorf("type nonexistent: %q", out)
+	}
+}
+
+func TestWhereisPathTraversal(t *testing.T) {
+	s := newState()
+	// Should not panic or return unexpected results.
+	out := Execute("whereis ../../../etc/passwd", s)
+	_ = out
+}
+
+func TestWhichPathTraversal(t *testing.T) {
+	s := newState()
+	out := Execute("which ../../../etc/passwd", s)
+	_ = out
+}
+
 // --- Process-table-aware command tests ---
 
 func TestPsShowsShellProcess(t *testing.T) {

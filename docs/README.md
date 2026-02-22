@@ -151,5 +151,6 @@ Each SSH connection is assigned a UUID v4 session ID, so all commands from the s
 | `ifconfig`, `ip addr` | Network config |
 | `mkdir`, `rm`, etc. | Returns "Read-only file system" |
 | `wget`, `curl` | Fake DNS resolution failure |
+| `whereis`, `which`, `type` | Searches bin dirs for command locations dynamically |
 | `exit`, `logout` | Closes session |
 | `/usr/bin/<cmd>`, `./cmd` | Path-based command invocation |

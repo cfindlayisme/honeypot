@@ -234,6 +234,8 @@ func BuildFS(embedFS fs.FS) *FSEntry {
 		BinFile("vcgencmd", 45632),
 		BinFile("w", 27168),
 		BinFile("wget", 495000),
+		BinFile("whereis", 27312),
+		BinFile("which", 14768),
 		BinFile("whoami", 35000),
 	}
 

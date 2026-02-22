@@ -15,4 +15,5 @@ var en = map[string]string{
 	"cmd.no_such_file":        "-bash: %s: No such file or directory",
 	"cmd.is_directory":        "-bash: %s: Is a directory",
 	"cmd.permission_denied":   "-bash: %s: Permission denied",
+	"cmd.whereis_no_name":     "whereis: no command name specified",
 }
