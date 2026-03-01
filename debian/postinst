@@ -15,6 +15,11 @@ case "$1" in
         chown honeypot:honeypot /var/lib/honeypot
         chmod 750 /var/lib/honeypot
 
+        # Ensure config file ownership (installed by the package)
+        if [ -f /var/lib/honeypot/config.ini ]; then
+            chown honeypot:honeypot /var/lib/honeypot/config.ini
+        fi
+
         systemctl daemon-reload
         systemctl enable honeypot.service
         systemctl start honeypot.service

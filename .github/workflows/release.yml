@@ -86,6 +86,14 @@ jobs:
             cp honeypot.service "${PKG_DIR}/lib/systemd/system/honeypot.service"
             chmod 644 "${PKG_DIR}/lib/systemd/system/honeypot.service"
 
+            # Install default config
+            mkdir -p "${PKG_DIR}/var/lib/honeypot"
+            cp config.ini.sample "${PKG_DIR}/var/lib/honeypot/config.ini"
+            chmod 640 "${PKG_DIR}/var/lib/honeypot/config.ini"
+
+            # Mark config as conffile so dpkg preserves user edits on upgrade
+            echo "/var/lib/honeypot/config.ini" > "${PKG_DIR}/DEBIAN/conffiles"
+
             # Install maintainer scripts
             cp debian/postinst "${PKG_DIR}/DEBIAN/postinst"
             cp debian/prerm "${PKG_DIR}/DEBIAN/prerm"
