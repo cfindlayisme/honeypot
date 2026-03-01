@@ -105,6 +105,40 @@ jobs:
             dpkg-deb --build "${PKG_DIR}"
           done
 
+      - name: Install RPM tools
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
+      - name: Build RPM packages
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+
+          declare -A ARCH_MAP=( ["amd64"]="x86_64" ["arm64"]="aarch64" )
+
+          for ARCH in amd64 arm64; do
+            RPM_ARCH="${ARCH_MAP[$ARCH]}"
+
+            # Set up rpmbuild directory structure
+            RPM_BUILD_DIR="dist/rpmbuild-${ARCH}"
+            mkdir -p "${RPM_BUILD_DIR}"/{SOURCES,SPECS,BUILD,RPMS,SRPMS}
+
+            # Copy sources
+            cp "dist/honeypot-linux-${ARCH}" "${RPM_BUILD_DIR}/SOURCES/honeypot"
+            cp honeypot.service "${RPM_BUILD_DIR}/SOURCES/honeypot.service"
+            cp config.ini.sample "${RPM_BUILD_DIR}/SOURCES/config.ini"
+
+            # Generate spec file from template
+            sed "s/VERSION_PLACEHOLDER/${VERSION}/g" rpm/honeypot.spec.tmpl > "${RPM_BUILD_DIR}/SPECS/honeypot.spec"
+
+            # Build RPM
+            rpmbuild -bb \
+              --define "_topdir $(pwd)/${RPM_BUILD_DIR}" \
+              --target "${RPM_ARCH}" \
+              "${RPM_BUILD_DIR}/SPECS/honeypot.spec"
+
+            # Copy RPM to dist directory
+            cp "${RPM_BUILD_DIR}"/RPMS/${RPM_ARCH}/honeypot-*.rpm dist/
+          done
+
       - name: Create tag
         run: |
           git tag "v${{ steps.version.outputs.version }}"
@@ -118,4 +152,6 @@ jobs:
           body: |
             ## Changes
             ${{ steps.changelog.outputs.messages }}
-          files: dist/honeypot_*.deb
+          files: |
+            dist/honeypot_*.deb
+            dist/honeypot-*.rpm

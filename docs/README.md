@@ -153,6 +153,27 @@ The package will:
 - Create the data directory at `/var/lib/honeypot`
 - Install and enable a systemd service that starts automatically
 
+### From .rpm package (AlmaLinux/RHEL/Fedora)
+
+Download the latest `.rpm` for your architecture from [GitHub Releases](https://github.com/cfindlayisme/honepot/releases):
+
+```bash
+# x86_64
+sudo dnf install honeypot-*.x86_64.rpm
+
+# aarch64
+sudo dnf install honeypot-*.aarch64.rpm
+
+# Or using rpm directly
+sudo rpm -i honeypot-*.rpm
+```
+
+The package will:
+- Install the binary to `/usr/sbin/honeypot`
+- Create a `honeypot` system user
+- Create the data directory at `/var/lib/honeypot`
+- Install and enable a systemd service that starts automatically
+
 ### Managing the service
 
 ```bash
@@ -173,12 +194,19 @@ Honeypot data (host key, session logs, received mail) is stored in `/var/lib/hon
 
 ### Uninstall
 
+**Debian/Ubuntu:**
 ```bash
 # Remove (keeps data in /var/lib/honeypot)
 sudo apt remove honeypot
 
 # Remove and purge all data
 sudo apt purge honeypot
+```
+
+**AlmaLinux/RHEL/Fedora:**
+```bash
+# Remove (cleans up user, data directory, and service)
+sudo dnf remove honeypot
 ```
 
 ## Building & Running (from source)
@@ -209,7 +237,8 @@ Every push to `main` automatically:
 1. Runs tests
 2. Generates a calendar-based version (`YYYY.MM.DD.HHMM`)
 3. Builds `.deb` packages for amd64 and arm64
-4. Creates a GitHub Release with the packages and commit messages
+4. Builds `.rpm` packages for x86_64 and aarch64
+5. Creates a GitHub Release with all packages and commit messages
 
 ## SSH Logging
 

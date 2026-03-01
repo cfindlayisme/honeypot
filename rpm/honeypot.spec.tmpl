@@ -1,0 +1,72 @@
+Name:           honeypot
+Version:        VERSION_PLACEHOLDER
+Release:        1%{?dist}
+Summary:        SSH & SMTP Honeypot
+License:        MIT
+URL:            https://github.com/cfindlayisme/honeypot
+
+Requires:       systemd
+
+%description
+A lightweight SSH and SMTP honeypot that emulates a Raspberry Pi 4 running
+Debian 12 (Bookworm). Accepts root/root credentials and logs all attacker
+activity as JSON-lines.
+
+%install
+mkdir -p %{buildroot}/usr/sbin
+mkdir -p %{buildroot}/lib/systemd/system
+mkdir -p %{buildroot}/var/lib/honeypot
+
+cp %{_sourcedir}/honeypot %{buildroot}/usr/sbin/honeypot
+chmod 755 %{buildroot}/usr/sbin/honeypot
+
+cp %{_sourcedir}/honeypot.service %{buildroot}/lib/systemd/system/honeypot.service
+chmod 644 %{buildroot}/lib/systemd/system/honeypot.service
+
+cp %{_sourcedir}/config.ini %{buildroot}/var/lib/honeypot/config.ini
+chmod 640 %{buildroot}/var/lib/honeypot/config.ini
+
+%files
+/usr/sbin/honeypot
+/lib/systemd/system/honeypot.service
+%config(noreplace) /var/lib/honeypot/config.ini
+%dir /var/lib/honeypot
+
+%pre
+if ! getent group honeypot >/dev/null 2>&1; then
+    groupadd --system honeypot
+fi
+if ! getent passwd honeypot >/dev/null 2>&1; then
+    useradd --system --no-create-home --home-dir /var/lib/honeypot \
+        --shell /usr/sbin/nologin --gid honeypot honeypot
+fi
+
+%post
+chown honeypot:honeypot /var/lib/honeypot
+chmod 750 /var/lib/honeypot
+
+if [ -f /var/lib/honeypot/config.ini ]; then
+    chown honeypot:honeypot /var/lib/honeypot/config.ini
+fi
+
+systemctl daemon-reload
+systemctl enable honeypot.service
+systemctl start honeypot.service
+
+%preun
+if [ $1 -eq 0 ]; then
+    systemctl stop honeypot.service || true
+    systemctl disable honeypot.service || true
+fi
+
+%postun
+if [ $1 -eq 0 ]; then
+    rm -rf /var/lib/honeypot
+    if getent passwd honeypot >/dev/null 2>&1; then
+        userdel honeypot
+    fi
+    if getent group honeypot >/dev/null 2>&1; then
+        groupdel honeypot
+    fi
+    systemctl daemon-reload
+fi
