@@ -30,7 +30,7 @@ func (s *ShellState) SendLog(command string) {
 	}
 	s.LogCh <- models.SessionLog{
 		Timestamp: time.Now().UTC(),
-		SessionID: s.SessionID,
+		SessionID: models.StringPtr(s.SessionID),
 		IP:        s.IP,
 		Username:  s.User,
 		Command:   command,

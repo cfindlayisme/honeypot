@@ -389,8 +389,8 @@ func TestLogChannelDelivery(t *testing.T) {
 	if entry.Command != "whoami" {
 		t.Errorf("first log command: %q", entry.Command)
 	}
-	if entry.SessionID != "test-session" {
-		t.Errorf("session ID: %q", entry.SessionID)
+	if entry.SessionID == nil || *entry.SessionID != "test-session" {
+		t.Errorf("session ID: %v", entry.SessionID)
 	}
 	if entry.IP != "192.168.1.100" {
 		t.Errorf("IP: %q", entry.IP)

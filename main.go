@@ -2,6 +2,9 @@ package main
 
 import (
 	"log"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"honeypot/config"
 	"honeypot/models"
@@ -30,8 +33,13 @@ func main() {
 
 	server := networking.NewServer(hostKey, sshLogger, rootFS)
 
+	sshLogger.Log(nil, "", "", models.EventServerStarted)
+	log.Println(translations.T("main.ssh_started", cfg.SSH.ListenAddr))
+
+	var smtpLogger *models.Logger
+
 	if cfg.SMTP.Enabled {
-		smtpLogger, err := models.NewLogger(cfg.SMTP.LogFile)
+		smtpLogger, err = models.NewLogger(cfg.SMTP.LogFile)
 		if err != nil {
 			log.Fatal(translations.T("main.smtp_log_error", err))
 		}
@@ -41,7 +49,26 @@ func main() {
 		go func() {
 			log.Fatal(smtpServer.ListenAndServe(cfg.SMTP.ListenAddr))
 		}()
+
+		smtpLogger.Log(nil, "", "", models.EventServerStarted)
+		log.Println(translations.T("main.smtp_started", cfg.SMTP.ListenAddr))
 	}
+
+	// Handle graceful shutdown to log server stop events.
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
+	go func() {
+		<-sigCh
+		log.Println(translations.T("main.shutting_down"))
+
+		sshLogger.Log(nil, "", "", models.EventServerStopped)
+		if smtpLogger != nil {
+			smtpLogger.Log(nil, "", "", models.EventServerStopped)
+		}
+
+		os.Exit(0)
+	}()
 
 	log.Fatal(server.ListenAndServe(cfg.SSH.ListenAddr))
 }

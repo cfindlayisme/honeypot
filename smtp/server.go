@@ -352,7 +352,7 @@ func (sess *session) log(command string) {
 	if sess.logCh != nil {
 		sess.logCh <- models.SessionLog{
 			Timestamp: time.Now().UTC(),
-			SessionID: sess.sessionID,
+			SessionID: models.StringPtr(sess.sessionID),
 			IP:        sess.remoteIP,
 			Command:   command,
 		}

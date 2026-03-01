@@ -20,4 +20,7 @@ var en = map[string]string{
 	"smtp.accept_failed":      "smtp: failed to accept connection: %v",
 	"main.config_error":       "failed to load config: %v",
 	"main.smtp_log_error":     "failed to open smtp log file: %v",
+	"main.ssh_started":        "SSH honeypot started on %s",
+	"main.smtp_started":       "SMTP honeypot started on %s",
+	"main.shutting_down":      "honeypot shutting down",
 }

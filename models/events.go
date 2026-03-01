@@ -10,6 +10,8 @@ const (
 	EventDataTooLarge    = "<data-too-large>"
 	EventLineTooLong     = "<line-too-long>"
 	EventMailReceived    = "<mail-received>"
+	EventServerStarted  = "<server-started>"
+	EventServerStopped  = "<server-stopped>"
 )
 
 // SSH protocol constants.

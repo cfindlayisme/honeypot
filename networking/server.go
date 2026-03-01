@@ -81,7 +81,7 @@ func (s *Server) HandleConnection(tcpConn net.Conn) {
 	}
 	defer sshConn.Close()
 
-	s.logger.Log(sessionID, remoteIP, sshConn.User(), models.EventConnected)
+	s.logger.Log(models.StringPtr(sessionID), remoteIP, sshConn.User(), models.EventConnected)
 	go ssh.DiscardRequests(reqs)
 
 	ttyCounter := 0

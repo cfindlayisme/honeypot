@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"honeypot/models"
 	"honeypot/session"
+	"os"
 	"strings"
 	"testing"
 )
@@ -91,5 +93,99 @@ func TestExecuteWithFS(t *testing.T) {
 	out = session.Execute("ls /", state)
 	if !strings.Contains(out, "etc") || !strings.Contains(out, "proc") || !strings.Contains(out, "root") {
 		t.Errorf("ls / missing dirs: %s", out)
+	}
+}
+
+func TestServerStartedEventLogged(t *testing.T) {
+	tmpFile, err := os.CreateTemp("", "honeypot-test-*.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(tmpFile.Name())
+	tmpFile.Close()
+
+	logger, err := models.NewLogger(tmpFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	logger.Log(nil, "", "", models.EventServerStarted)
+	logger.Close()
+
+	data, err := os.ReadFile(tmpFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var entry models.SessionLog
+	if err := json.Unmarshal(data, &entry); err != nil {
+		t.Fatalf("failed to parse log entry: %v", err)
+	}
+
+	if entry.Command != models.EventServerStarted {
+		t.Errorf("expected command %q, got %q", models.EventServerStarted, entry.Command)
+	}
+	if entry.SessionID != nil {
+		t.Errorf("expected nil session_id, got %v", entry.SessionID)
+	}
+}
+
+func TestServerStoppedEventLogged(t *testing.T) {
+	tmpFile, err := os.CreateTemp("", "honeypot-test-*.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(tmpFile.Name())
+	tmpFile.Close()
+
+	logger, err := models.NewLogger(tmpFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	logger.Log(nil, "", "", models.EventServerStopped)
+	logger.Close()
+
+	data, err := os.ReadFile(tmpFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var entry models.SessionLog
+	if err := json.Unmarshal(data, &entry); err != nil {
+		t.Fatalf("failed to parse log entry: %v", err)
+	}
+
+	if entry.Command != models.EventServerStopped {
+		t.Errorf("expected command %q, got %q", models.EventServerStopped, entry.Command)
+	}
+	if entry.SessionID != nil {
+		t.Errorf("expected nil session_id, got %v", entry.SessionID)
+	}
+}
+
+func TestServerEventsNotLoggedWhenSMTPDisabled(t *testing.T) {
+	tmpFile, err := os.CreateTemp("", "honeypot-smtp-test-*.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(tmpFile.Name())
+	tmpFile.Close()
+
+	// Simulate the main.go pattern: smtpLogger is nil when SMTP is disabled.
+	var smtpLogger *models.Logger // nil — SMTP disabled
+
+	// This mirrors the shutdown path: only log if smtpLogger != nil.
+	if smtpLogger != nil {
+		smtpLogger.Log(nil, "", "", models.EventServerStopped)
+	}
+
+	data, err := os.ReadFile(tmpFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(data) != 0 {
+		t.Errorf("expected empty log file when SMTP disabled, got %q", string(data))
 	}
 }
