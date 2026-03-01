@@ -67,7 +67,7 @@ func cleanupSession(channel ssh.Channel, state *ShellState) {
 	if state.ShellPID > 0 && state.Processes != nil {
 		state.Processes.Remove(state.ShellPID)
 	}
-	state.SendLog("<disconnected>")
+	state.SendLog(models.EventDisconnected)
 	channel.Close()
 }
 
@@ -115,7 +115,7 @@ func ServeShell(channel ssh.Channel, state *ShellState) {
 	for {
 		select {
 		case <-timer.C:
-			state.SendLog("<idle-timeout>")
+			state.SendLog(models.EventIdleTimeout)
 			io.WriteString(channel, "\r\nConnection timed out.\r\n")
 			return
 
@@ -171,7 +171,7 @@ func ServeShell(channel ssh.Channel, state *ShellState) {
 				io.WriteString(channel, "^C\r\n"+state.Prompt())
 
 			case b == 4:
-				state.SendLog("<ctrl-d>")
+				state.SendLog(models.EventCtrlD)
 				io.WriteString(channel, "logout\r\n")
 				return
 

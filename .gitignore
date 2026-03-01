@@ -3,3 +3,6 @@ honeypot
 honeypot.log
 host_key
 host_key.pub
+config.ini
+smtp.log
+mail/

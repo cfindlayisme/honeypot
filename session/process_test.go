@@ -483,7 +483,7 @@ func TestConcurrentSessions(t *testing.T) {
 			Execute("w", state)
 
 			state.Processes.Remove(shellPID)
-			state.SendLog("<disconnected>")
+			state.SendLog(models.EventDisconnected)
 			close(logCh)
 		}(i)
 	}

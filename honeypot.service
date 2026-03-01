@@ -1,5 +1,5 @@
 [Unit]
-Description=SSH Honeypot
+Description=SSH & SMTP Honeypot
 After=network.target
 Documentation=https://github.com/cfindlayisme/honepot
 

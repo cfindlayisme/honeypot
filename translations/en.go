@@ -16,4 +16,8 @@ var en = map[string]string{
 	"cmd.is_directory":        "-bash: %s: Is a directory",
 	"cmd.permission_denied":   "-bash: %s: Permission denied",
 	"cmd.whereis_no_name":     "whereis: no command name specified",
+	"smtp.listening":          "smtp honeypot listening on %s",
+	"smtp.accept_failed":      "smtp: failed to accept connection: %v",
+	"main.config_error":       "failed to load config: %v",
+	"main.smtp_log_error":     "failed to open smtp log file: %v",
 }

@@ -1,20 +1,60 @@
-# SSH Honeypot
+# SSH & SMTP Honeypot
 
-A lightweight SSH honeypot written in Go that emulates a Raspberry Pi 4 running Debian 12 (Bookworm). It accepts `root/root` credentials and presents a realistic shell environment with a virtual filesystem, logging all attacker activity.
+A lightweight SSH and SMTP honeypot written in Go. The SSH honeypot emulates a Raspberry Pi 4 running Debian 12 (Bookworm), accepts `root/root` credentials and presents a realistic shell environment with a virtual filesystem. The SMTP honeypot emulates Postfix, accepts any message, and stores it for analysis. All attacker activity is logged.
 
 ## Architecture
 
 ```
-main.go          — Entry point, wires embed + logger + networking
+main.go          — Entry point, loads config, wires SSH + SMTP servers
 rootfs.go        — go:embed directive for rootfs/ content
 rootfs/          — Editable fake filesystem content files
+config.ini       — Runtime configuration (see config.ini.sample)
 
+config/          — INI config parser, Config struct with defaults
 networking/      — SSH server, connection handling, config
 session/         — Shell PTY loop, command handlers, ShellState, ProcessTable
 models/          — FSEntry virtual filesystem tree, CloneFS, JSON-lines logger
+smtp/            — SMTP honeypot server, Postfix emulation, mail storage
+translations/    — Localization support
 ```
 
+## Configuration
+
+All settings are managed via `config.ini`. Copy `config.ini.sample` to `config.ini` and adjust as needed:
+
+```ini
+[ssh]
+listen_addr = :2222
+host_key_path = host_key
+log_file = honeypot.log
+
+[smtp]
+enabled = true
+listen_addr = :2525
+domain = honeypot.local
+log_file = smtp.log
+mail_dir = mail/
+```
+
+If `config.ini` is not present, defaults are used (SSH on `:2222`, SMTP on `:2525`).
+
+| Section | Key | Default | Description |
+|---------|-----|---------|-------------|
+| `[ssh]` | `listen_addr` | `:2222` | SSH listen address |
+| `[ssh]` | `host_key_path` | `host_key` | Path to SSH host key (auto-generated if missing) |
+| `[ssh]` | `log_file` | `honeypot.log` | SSH session log file (JSON-lines) |
+| `[smtp]` | `enabled` | `true` | Enable/disable SMTP honeypot |
+| `[smtp]` | `listen_addr` | `:2525` | SMTP listen address |
+| `[smtp]` | `domain` | `honeypot.local` | Domain shown in SMTP banner and EHLO |
+| `[smtp]` | `log_file` | `smtp.log` | SMTP session log file (JSON-lines) |
+| `[smtp]` | `mail_dir` | `mail/` | Directory for storing received messages as `.eml` files |
+
 ## Packages
+
+### `config`
+- **Config**: Struct with SSH and SMTP sub-configs
+- **LoadConfig()**: Parses INI file with defaults for missing keys; returns defaults if file doesn't exist
+- Hand-rolled parser (no external deps), enforces line length limits
 
 ### `models`
 - **FSEntry**: Virtual filesystem tree (directories, files, permissions, ownership)
@@ -38,7 +78,44 @@ models/          — FSEntry virtual filesystem tree, CloneFS, JSON-lines logger
 - **ListenAndServe()**: Accept loop dispatching connections
 - **HandleConnection()**: SSH handshake, per-session rootfs clone, process table, log channel, and goroutine lifecycle
 
-## Session Isolation
+### `smtp`
+- **Server**: SMTP honeypot server emulating Postfix on Debian
+- **ListenAndServe()**: TCP accept loop
+- **handleConnection()**: Per-connection SMTP protocol handler with session state
+- Supports EHLO/HELO, MAIL FROM, RCPT TO, DATA, RSET, NOOP, QUIT, VRFY
+- Responds to AUTH and STARTTLS with appropriate rejections
+- Stores received messages as `.eml` files for later analysis
+
+## SMTP Honeypot
+
+The SMTP honeypot emulates a Postfix mail server running on Debian. It:
+
+- Sends a `220 <domain> ESMTP Postfix (Debian/GNU)` banner
+- Responds to EHLO with realistic Postfix capabilities (PIPELINING, SIZE, 8BITMIME, ENHANCEDSTATUSCODES, DSN, SMTPUTF8)
+- Accepts any sender/recipient (acts as an open relay to capture spam/malware)
+- Stores received messages as timestamped `.eml` files in the configured mail directory
+- Logs all SMTP commands and mail metadata to its own JSON-lines log file
+
+### SMTP Limits
+
+| Limit | Value |
+|-------|-------|
+| Max message size | 10 MB |
+| Max command line length | 1024 bytes (bounded read; overlong lines are truncated without unbounded allocation) |
+| Max recipients per message | 100 |
+| Max commands per connection | 1000 |
+| Connection idle timeout | 5 minutes |
+
+### SMTP Logging
+
+SMTP sessions are logged to `smtp.log` (configurable) as JSON-lines, using the same format as SSH logs:
+
+```json
+{"timestamp":"2026-02-28T10:00:00Z","session_id":"...","ip":"192.168.1.100","username":"","command":"EHLO evil.com"}
+{"timestamp":"2026-02-28T10:00:01Z","session_id":"...","ip":"192.168.1.100","username":"","command":"<mail-received> from=<spammer@evil.com> to=[victim@test.com] size=1234"}
+```
+
+## SSH Session Isolation
 
 Each SSH session channel runs in its own goroutine with:
 - **Cloned filesystem**: `models.CloneFS()` deep-copies the template rootfs so file mutations in one session don't affect others
@@ -92,7 +169,7 @@ sudo systemctl restart honeypot
 sudo systemctl stop honeypot
 ```
 
-Honeypot data (host key, session log) is stored in `/var/lib/honeypot/`.
+Honeypot data (host key, session logs, received mail) is stored in `/var/lib/honeypot/`.
 
 ### Uninstall
 
@@ -110,14 +187,20 @@ sudo apt purge honeypot
 # Generate host key (first time only)
 ssh-keygen -t ed25519 -f host_key -N ''
 
+# Copy sample config
+cp config.ini.sample config.ini
+
 # Build
 go build -o honeypot .
 
 # Run
-./honeypot   # listens on :2222
+./honeypot   # SSH on :2222, SMTP on :2525
 
-# Connect
+# Test SSH
 ssh root@localhost -p 2222   # password: root
+
+# Test SMTP
+telnet localhost 2525
 ```
 
 ## CI/CD
@@ -128,9 +211,9 @@ Every push to `main` automatically:
 3. Builds `.deb` packages for amd64 and arm64
 4. Creates a GitHub Release with the packages and commit messages
 
-## Logging
+## SSH Logging
 
-All commands are logged to `honeypot.log` as JSON-lines:
+All SSH commands are logged to `honeypot.log` (configurable) as JSON-lines:
 
 ```json
 {"timestamp":"2026-02-14T09:44:12Z","session_id":"a1b2c3d4-e5f6-7890-abcd-ef1234567890","ip":"192.168.1.100","username":"root","command":"cat /etc/passwd"}
@@ -138,7 +221,7 @@ All commands are logged to `honeypot.log` as JSON-lines:
 
 Each SSH connection is assigned a UUID v4 session ID, so all commands from the same session can be correlated. Session lifecycle events (`<connected>`, `<disconnected>`, `<idle-timeout>`, `<ctrl-d>`) are also logged.
 
-## Supported Commands
+## Supported SSH Commands
 
 | Command | Behavior |
 |---------|----------|

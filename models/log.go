@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"log"
 	"os"
 	"sync"
 	"time"
@@ -39,13 +40,15 @@ func NewLogger(path string) (*Logger, error) {
 func (l *Logger) Log(sessionID, ip, username, command string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.enc.Encode(SessionLog{
+	entry := SessionLog{
 		Timestamp: time.Now().UTC(),
 		SessionID: sessionID,
 		IP:        ip,
 		Username:  username,
 		Command:   command,
-	})
+	}
+	printToConsole(entry)
+	return l.enc.Encode(entry)
 }
 
 // LogEntry writes a pre-built SessionLog entry. This is used by the
@@ -53,7 +56,17 @@ func (l *Logger) Log(sessionID, ip, username, command string) error {
 func (l *Logger) LogEntry(entry SessionLog) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	printToConsole(entry)
 	return l.enc.Encode(entry)
+}
+
+// printToConsole outputs a log entry to stdout via the standard logger.
+func printToConsole(entry SessionLog) {
+	if entry.Username != "" {
+		log.Printf("[%s] %s %s@%s: %s", entry.SessionID[:8], entry.Timestamp.Format(time.RFC3339), entry.Username, entry.IP, entry.Command)
+	} else {
+		log.Printf("[%s] %s %s: %s", entry.SessionID[:8], entry.Timestamp.Format(time.RFC3339), entry.IP, entry.Command)
+	}
 }
 
 // Close closes the underlying log file.

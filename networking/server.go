@@ -35,7 +35,7 @@ func NewServer(hostKey ssh.Signer, logger *models.Logger, embedFS fs.FS) *Server
 			log.Println(translations.T("server.login_rejected", conn.RemoteAddr(), conn.User()))
 			return nil, fmt.Errorf("password rejected for %q", conn.User())
 		},
-		ServerVersion: "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3",
+		ServerVersion: models.SSHServerVersion,
 	}
 	config.AddHostKey(hostKey)
 
@@ -81,7 +81,7 @@ func (s *Server) HandleConnection(tcpConn net.Conn) {
 	}
 	defer sshConn.Close()
 
-	s.logger.Log(sessionID, remoteIP, sshConn.User(), "<connected>")
+	s.logger.Log(sessionID, remoteIP, sshConn.User(), models.EventConnected)
 	go ssh.DiscardRequests(reqs)
 
 	ttyCounter := 0

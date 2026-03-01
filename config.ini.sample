@@ -1,0 +1,14 @@
+# Honeypot Configuration
+# Copy this file to config.ini and adjust as needed.
+
+[ssh]
+listen_addr = :2222
+host_key_path = host_key
+log_file = honeypot.log
+
+[smtp]
+enabled = true
+listen_addr = :2525
+domain = honeypot.local
+log_file = smtp.log
+mail_dir = mail/
