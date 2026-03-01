@@ -1,0 +1,76 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+    branches: [main]
+
+jobs:
+  deploy:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Manually Install Vault CLI
+        run: |
+          VAULT_VERSION="1.14.0"
+          curl -O https://releases.hashicorp.com/vault/${VAULT_VERSION}/vault_${VAULT_VERSION}_linux_amd64.zip
+          unzip vault_${VAULT_VERSION}_linux_amd64.zip
+          sudo mv vault /usr/local/bin/
+          vault --version
+
+      - name: Authenticate with Vault
+        env:
+          VAULT_ADDR: ${{ secrets.VAULT_ADDR }}
+          VAULT_ROLE_ID: ${{ secrets.VAULT_ROLE_ID }}
+          VAULT_SECRET_ID: ${{ secrets.VAULT_SECRET_ID }}
+          VAULT_SKIP_VERIFY: true
+        run: |
+          export VAULT_TOKEN=$(vault write -field=token auth/approle/login role_id="$VAULT_ROLE_ID" secret_id="$VAULT_SECRET_ID")
+          echo "VAULT_TOKEN=${VAULT_TOKEN}" >> $GITHUB_ENV
+
+      - name: Set up SSH
+        env:
+          VAULT_TOKEN: ${{ env.VAULT_TOKEN }}
+          VAULT_ADDR: ${{ secrets.VAULT_ADDR }}
+          VAULT_SKIP_VERIFY: true
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          # Get SSH private key from Vault (base64 encoded)
+          vault kv get -field=SSH_PRIVATE_KEY_B64 kv/pipeline/ansible | base64 -d > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+
+          # Configure SSH client
+          cat >> ~/.ssh/config << EOF
+          Host *
+              StrictHostKeyChecking no
+              UserKnownHostsFile /dev/null
+              LogLevel ERROR
+          EOF
+
+      - name: Get server IP from Vault
+        env:
+          VAULT_TOKEN: ${{ env.VAULT_TOKEN }}
+          VAULT_ADDR: ${{ secrets.VAULT_ADDR }}
+          VAULT_SKIP_VERIFY: true
+        run: |
+          SERVER_IP=$(vault kv get -field=ip kv/pipeline/honeypot)
+          echo "SERVER_IP=${SERVER_IP}" >> $GITHUB_ENV
+
+      - name: Download latest RPM from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --pattern 'honeypot-*.x86_64.rpm' --dir dist/
+
+      - name: Deploy to server
+        run: |
+          RPM_FILE=$(ls dist/honeypot-*.x86_64.rpm)
+          scp "${RPM_FILE}" root@${{ env.SERVER_IP }}:/tmp/honeypot.rpm
+          ssh root@${{ env.SERVER_IP }} 'rpm -U /tmp/honeypot.rpm && systemctl restart honeypot && rm /tmp/honeypot.rpm'
