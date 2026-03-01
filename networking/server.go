@@ -26,25 +26,29 @@ type Server struct {
 
 // NewServer creates a new SSH honeypot server.
 func NewServer(hostKey ssh.Signer, logger *models.Logger, embedFS fs.FS) *Server {
+	s := &Server{
+		logger:  logger,
+		embedFS: embedFS,
+		baseFS:  models.BuildFS(embedFS),
+	}
+
 	config := &ssh.ServerConfig{
 		PasswordCallback: func(conn ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
+			remoteIP := ExtractIP(conn.RemoteAddr().String())
 			if conn.User() == "root" && string(password) == "root" {
 				log.Println(translations.T("server.login_accepted", conn.RemoteAddr(), conn.User()))
 				return nil, nil
 			}
 			log.Println(translations.T("server.login_rejected", conn.RemoteAddr(), conn.User()))
+			s.logger.Log(nil, remoteIP, conn.User(), models.EventLoginAttempt)
 			return nil, fmt.Errorf("password rejected for %q", conn.User())
 		},
 		ServerVersion: models.SSHServerVersion,
 	}
 	config.AddHostKey(hostKey)
+	s.config = config
 
-	return &Server{
-		config:  config,
-		logger:  logger,
-		embedFS: embedFS,
-		baseFS:  models.BuildFS(embedFS),
-	}
+	return s
 }
 
 // ListenAndServe starts the SSH server on the given address.
@@ -77,6 +81,7 @@ func (s *Server) HandleConnection(tcpConn net.Conn) {
 	sshConn, chans, reqs, err := ssh.NewServerConn(tcpConn, s.config)
 	if err != nil {
 		log.Println(translations.T("server.handshake_failed", remoteIP, err))
+		s.logger.Log(nil, remoteIP, "", models.EventHandshakeFailed)
 		return
 	}
 	defer sshConn.Close()

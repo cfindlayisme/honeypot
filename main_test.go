@@ -189,3 +189,80 @@ func TestServerEventsNotLoggedWhenSMTPDisabled(t *testing.T) {
 		t.Errorf("expected empty log file when SMTP disabled, got %q", string(data))
 	}
 }
+
+func TestLoginAttemptEventLogged(t *testing.T) {
+	tmpFile, err := os.CreateTemp("", "honeypot-test-*.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(tmpFile.Name())
+	tmpFile.Close()
+
+	logger, err := models.NewLogger(tmpFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	logger.Log(nil, "10.0.0.1", "admin", models.EventLoginAttempt)
+	logger.Close()
+
+	data, err := os.ReadFile(tmpFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var entry models.SessionLog
+	if err := json.Unmarshal(data, &entry); err != nil {
+		t.Fatalf("failed to parse log entry: %v", err)
+	}
+
+	if entry.Command != models.EventLoginAttempt {
+		t.Errorf("expected command %q, got %q", models.EventLoginAttempt, entry.Command)
+	}
+	if entry.SessionID != nil {
+		t.Errorf("expected nil session_id, got %v", entry.SessionID)
+	}
+	if entry.IP != "10.0.0.1" {
+		t.Errorf("expected IP %q, got %q", "10.0.0.1", entry.IP)
+	}
+	if entry.Username != "admin" {
+		t.Errorf("expected username %q, got %q", "admin", entry.Username)
+	}
+}
+
+func TestHandshakeFailedEventLogged(t *testing.T) {
+	tmpFile, err := os.CreateTemp("", "honeypot-test-*.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(tmpFile.Name())
+	tmpFile.Close()
+
+	logger, err := models.NewLogger(tmpFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	logger.Log(nil, "192.168.1.50", "", models.EventHandshakeFailed)
+	logger.Close()
+
+	data, err := os.ReadFile(tmpFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var entry models.SessionLog
+	if err := json.Unmarshal(data, &entry); err != nil {
+		t.Fatalf("failed to parse log entry: %v", err)
+	}
+
+	if entry.Command != models.EventHandshakeFailed {
+		t.Errorf("expected command %q, got %q", models.EventHandshakeFailed, entry.Command)
+	}
+	if entry.SessionID != nil {
+		t.Errorf("expected nil session_id, got %v", entry.SessionID)
+	}
+	if entry.IP != "192.168.1.50" {
+		t.Errorf("expected IP %q, got %q", "192.168.1.50", entry.IP)
+	}
+}

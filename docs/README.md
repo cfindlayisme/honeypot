@@ -248,7 +248,7 @@ All SSH commands are logged to `honeypot.log` (configurable) as JSON-lines:
 {"timestamp":"2026-02-14T09:44:12Z","session_id":"a1b2c3d4-e5f6-7890-abcd-ef1234567890","ip":"192.168.1.100","username":"root","command":"cat /etc/passwd"}
 ```
 
-Each SSH connection is assigned a UUID v4 session ID, so all commands from the same session can be correlated. Session lifecycle events (`<connected>`, `<disconnected>`, `<idle-timeout>`, `<ctrl-d>`) are also logged. Server lifecycle events (`<server-started>`, `<server-stopped>`) are logged to both SSH and SMTP log files using a fixed zeroed session ID.
+Each SSH connection is assigned a UUID v4 session ID, so all commands from the same session can be correlated. Session lifecycle events (`<connected>`, `<disconnected>`, `<idle-timeout>`, `<ctrl-d>`) are also logged. Failed connection attempts are logged with `<login-attempt>` (wrong credentials) and `<handshake-failed>` (protocol errors) events using a null session ID. Server lifecycle events (`<server-started>`, `<server-stopped>`) are logged to both SSH and SMTP log files also using a null session ID.
 
 ## Supported SSH Commands
 
