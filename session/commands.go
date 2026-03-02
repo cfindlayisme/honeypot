@@ -15,6 +15,7 @@ type ShellState struct {
 	CWD        string
 	FS         *models.FSEntry
 	User       string
+	Hostname   string
 	Processes  *ProcessTable
 	LogCh      chan<- models.SessionLog
 	SessionID  string
@@ -51,7 +52,11 @@ func (s *ShellState) Prompt() string {
 	} else if strings.HasPrefix(dir, "/root/") {
 		dir = "~/" + strings.TrimPrefix(dir, "/root/")
 	}
-	return fmt.Sprintf("root@raspberrypi:%s# ", dir)
+	hostname := s.Hostname
+	if hostname == "" {
+		hostname = "mx1"
+	}
+	return fmt.Sprintf("root@%s:%s# ", hostname, dir)
 }
 
 // CommandHandler is a function that handles a shell command.
@@ -68,48 +73,58 @@ func init() {
 		"pwd":      cmdPwd,
 		"whoami":   staticCmd("root"),
 		"id":       staticCmd("uid=0(root) gid=0(root) groups=0(root)"),
-		"hostname": staticCmd("raspberrypi"),
-		"arch":     staticCmd("aarch64"),
+		"hostname": cmdHostname,
+		"arch":     staticCmd("x86_64"),
 		"echo":     cmdEcho,
 		"uname":    cmdUname,
-		"date":     staticCmd("Sat 14 Feb 2026 09:44:12 AM GMT"),
-		"uptime":   staticCmd(" 09:44:12 up 71 days, 22:31,  1 user,  load average: 0.08, 0.03, 0.01"),
+		"date":     cmdDate,
+		"uptime":   staticCmd(" 09:44:12 up 247 days,  6:18,  1 user,  load average: 0.12, 0.08, 0.03"),
 		"w":  cmdW,
 		"ps": cmdPs,
-		"free":  cmdFree,
-		"df":    cmdDf,
+		"free": staticCmd("               total        used        free      shared  buff/cache   available\n" +
+			"Mem:            62Gi       4.2Gi        45Gi       128Mi        12Gi        56Gi\n" +
+			"Swap:          2.0Gi         0B       2.0Gi"),
+		"df": staticCmd("Filesystem      Size  Used Avail Use% Mounted on\n" +
+			"/dev/sda2       931G   48G  836G   6% /\n" +
+			"tmpfs            32G     0   32G   0% /dev/shm\n" +
+			"tmpfs            13G  1.4M   13G   1% /run\n" +
+			"/dev/sda1       512M   78M  435M  16% /boot\n" +
+			"tmpfs           6.3G   12K  6.3G   1% /run/user/0"),
 		"env":   cmdEnv,
-		"lscpu": staticCmd("Architecture:             aarch64\n" +
-			"  CPU op-mode(s):          32-bit, 64-bit\n" +
-			"  Byte Order:              Little Endian\n" +
-			"CPU(s):                    4\n" +
-			"  On-line CPU(s) list:     0-3\n" +
-			"Vendor ID:                 ARM\n" +
-			"  Model name:              Cortex-A72\n" +
-			"  Model:                   3\n" +
-			"  Thread(s) per core:      1\n" +
-			"  Core(s) per socket:      4\n" +
-			"  Socket(s):               1\n" +
-			"  Stepping:                r0p3\n" +
-			"  CPU(s) scaling MHz:      100%\n" +
-			"  CPU max MHz:             1800.0000\n" +
-			"  CPU min MHz:             600.0000"),
-		"lsblk": staticCmd("NAME        MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS\n" +
-			"mmcblk0     179:0    0 29.7G  0 disk \n" +
-			"├─mmcblk0p1 179:1    0  255M  0 part /boot/firmware\n" +
-			"└─mmcblk0p2 179:2    0 29.5G  0 part /"),
+		"lscpu": staticCmd("Architecture:          x86_64\n" +
+			"  CPU op-mode(s):      32-bit, 64-bit\n" +
+			"  Byte Order:          Little Endian\n" +
+			"CPU(s):                16\n" +
+			"  On-line CPU(s) list: 0-15\n" +
+			"  Vendor ID:           GenuineIntel\n" +
+			"  Model name:          Intel(R) Xeon(R) CPU E5-2620 v4 @ 2.10GHz\n" +
+			"  CPU family:          6\n" +
+			"  Model:               79\n" +
+			"  Thread(s) per core:  2\n" +
+			"  Core(s) per socket:  8\n" +
+			"  Socket(s):           1\n" +
+			"  Stepping:            1\n" +
+			"  CPU(s) scaling MHz:  100%\n" +
+			"  CPU max MHz:         3000.0000\n" +
+			"  CPU min MHz:         1200.0000\n" +
+			"  BogoMIPS:            4199.98\n" +
+			"Caches (sum of all):\n" +
+			"  L1d:                 256 KiB (8 instances)\n" +
+			"  L1i:                 256 KiB (8 instances)\n" +
+			"  L2:                  2 MiB (8 instances)\n" +
+			"  L3:                  20 MiB (1 instance)"),
+		"lsblk": staticCmd("NAME   MAJ:MIN RM   SIZE RO TYPE MOUNTPOINTS\n" +
+			"sda      8:0    0 931.5G  0 disk\n" +
+			"├─sda1   8:1    0   512M  0 part /boot\n" +
+			"└─sda2   8:2    0   931G  0 part /"),
 		"ifconfig": staticCmd("eth0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n" +
-			"        inet 192.168.1.42  netmask 255.255.255.0  broadcast 192.168.1.255\n" +
-			"        inet6 fe80::dea6:32ff:fe15:3c9a  prefixlen 64  scopeid 0x20<link>\n" +
-			"        ether dc:a6:32:15:3c:9a  txqueuelen 1000  (Ethernet)\n" +
-			"        RX packets 1842301  bytes 1284719052 (1.1 GiB)\n" +
-			"        TX packets 482910  bytes 68419284 (65.2 MiB)\n" +
-			"\n" +
-			"wlan0: flags=4099<UP,BROADCAST,MULTICAST>  mtu 1500\n" +
-			"        ether dc:a6:32:15:3c:9b  txqueuelen 1000  (Ethernet)"),
+			"        inet 10.0.1.25  netmask 255.255.255.0  broadcast 10.0.1.255\n" +
+			"        inet6 fe80::d6ae:52ff:fe4a:1c38  prefixlen 64  scopeid 0x20<link>\n" +
+			"        ether d4:ae:52:4a:1c:38  txqueuelen 1000  (Ethernet)\n" +
+			"        RX packets 89421053  bytes 71284631052 (66.3 GiB)\n" +
+			"        TX packets 42819410  bytes 38412994128 (35.7 GiB)"),
 		"ip":      cmdIp,
-		"history": staticCmd("    1  apt update\n    2  apt upgrade -y\n    3  raspi-config\n    4  vcgencmd measure_temp\n    5  df -h\n    6  history"),
-		"vcgencmd": cmdVcgencmd,
+		"history": cmdHistory,
 		// Read-only filesystem error commands.
 		"mkdir": readOnlyCmd,
 		"touch": readOnlyCmd,
@@ -306,23 +321,27 @@ func cmdEcho(args []string, state *ShellState) string {
 }
 
 func cmdUname(args []string, state *ShellState) string {
+	hostname := state.Hostname
+	if hostname == "" {
+		hostname = "mx1"
+	}
 	if len(args) == 0 {
 		return "Linux"
 	}
 	flag := args[0]
 	switch flag {
 	case "-a":
-		return "Linux raspberrypi 6.1.0-rpi7-rpi-v8 #1 SMP PREEMPT Debian 1:6.1.63-1+rpt1 (2023-11-24) aarch64 GNU/Linux"
+		return fmt.Sprintf("Linux %s 6.1.0-26-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.112-1 (2024-09-30) x86_64 GNU/Linux", hostname)
 	case "-r":
-		return "6.1.0-rpi7-rpi-v8"
+		return "6.1.0-26-amd64"
 	case "-m":
-		return "aarch64"
+		return "x86_64"
 	case "-n":
-		return "raspberrypi"
+		return hostname
 	case "-s":
 		return "Linux"
 	case "-v":
-		return "#1 SMP PREEMPT Debian 1:6.1.63-1+rpt1 (2023-11-24)"
+		return "#1 SMP PREEMPT_DYNAMIC Debian 6.1.112-1 (2024-09-30)"
 	case "-o":
 		return "GNU/Linux"
 	default:
@@ -360,30 +379,32 @@ func cmdW(args []string, state *ShellState) string {
 	return state.Processes.FormatW()
 }
 
-func cmdFree(args []string, state *ShellState) string {
-	return "               total        used        free      shared  buff/cache   available\n" +
-		"Mem:           3.7Gi       312Mi       2.8Gi       9.0Mi       628Mi       3.3Gi\n" +
-		"Swap:           99Mi         0B        99Mi"
+func cmdHostname(args []string, state *ShellState) string {
+	hostname := state.Hostname
+	if hostname == "" {
+		hostname = "mx1"
+	}
+	return hostname
 }
 
-func cmdDf(args []string, state *ShellState) string {
-	return "Filesystem      Size  Used Avail Use% Mounted on\n" +
-		"/dev/mmcblk0p2   29G  4.8G   23G  18% /\n" +
-		"tmpfs           1.8G     0  1.8G   0% /dev/shm\n" +
-		"tmpfs           732M  1.1M  731M   1% /run\n" +
-		"/dev/mmcblk0p1  255M   52M  204M  21% /boot/firmware\n" +
-		"tmpfs           366M   16K  366M   1% /run/user/0"
+func cmdDate(args []string, state *ShellState) string {
+	return time.Now().UTC().Format("Mon 02 Jan 2006 03:04:05 PM MST")
 }
 
 func cmdEnv(args []string, state *ShellState) string {
+	hostname := state.Hostname
+	if hostname == "" {
+		hostname = "mx1"
+	}
 	return fmt.Sprintf("SHELL=/bin/bash\n"+
 		"PWD=%s\n"+
 		"LOGNAME=root\n"+
 		"HOME=/root\n"+
-		"LANG=en_GB.UTF-8\n"+
+		"LANG=en_US.UTF-8\n"+
+		"HOSTNAME=%s\n"+
 		"TERM=xterm-256color\n"+
 		"USER=root\n"+
-		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", state.CWD)
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", state.CWD, hostname)
 }
 
 func cmdIp(args []string, state *ShellState) string {
@@ -395,44 +416,32 @@ func cmdIp(args []string, state *ShellState) string {
 		return "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536\n" +
 			"    inet 127.0.0.1/8 scope host lo\n" +
 			"2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500\n" +
-			"    inet 192.168.1.42/24 brd 192.168.1.255 scope global dynamic noprefixroute eth0\n" +
-			"3: wlan0: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500"
+			"    inet 10.0.1.25/24 brd 10.0.1.255 scope global dynamic eth0"
 	case "r", "route":
-		return "default via 192.168.1.1 dev eth0 proto dhcp src 192.168.1.42 metric 100\n" +
-			"192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.42 metric 100"
+		return "default via 10.0.1.1 dev eth0 proto dhcp src 10.0.1.25 metric 100\n" +
+			"10.0.1.0/24 dev eth0 proto kernel scope link src 10.0.1.25 metric 100"
 	case "link":
 		return "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\n" +
 			"    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00\n" +
 			"2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq state UP mode DEFAULT group default qlen 1000\n" +
-			"    link/ether dc:a6:32:15:3c:9a brd ff:ff:ff:ff:ff:ff\n" +
-			"3: wlan0: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500 qdisc pfifo_fast state DOWN mode DORMANT group default qlen 1000\n" +
-			"    link/ether dc:a6:32:15:3c:9b brd ff:ff:ff:ff:ff:ff"
+			"    link/ether d4:ae:52:4a:1c:38 brd ff:ff:ff:ff:ff:ff"
 	default:
 		return fmt.Sprintf("Object \"%s\" is unknown, try \"ip help\".", args[0])
 	}
 }
 
-func cmdVcgencmd(args []string, state *ShellState) string {
-	if len(args) == 0 {
-		return "usage: vcgencmd command [parameters]"
+// cmdHistory reads command history from /root/.bash_history in the virtual FS.
+func cmdHistory(args []string, state *ShellState) string {
+	entry := models.Resolve(state.FS, "/", "/root/.bash_history")
+	if entry == nil || entry.Content == "" {
+		return ""
 	}
-	switch args[0] {
-	case "measure_temp":
-		return "temp=48.3'C"
-	case "get_throttled":
-		return "throttled=0x0"
-	case "measure_volts":
-		return "volt=1.3500V"
-	case "get_mem":
-		if len(args) > 1 && args[1] == "gpu" {
-			return "gpu=128M"
-		}
-		return "arm=3840M"
-	case "version":
-		return "Dec 11 2023 12:07:04\nCopyright (c) 2012 Broadcom\nversion 6557e5c5 (release) (embedded)"
-	default:
-		return fmt.Sprintf("error=1 error_msg=\"Unknown command\"")
+	lines := strings.Split(strings.TrimRight(entry.Content, "\n"), "\n")
+	var out []string
+	for i, line := range lines {
+		out = append(out, fmt.Sprintf("    %d  %s", i+1, line))
 	}
+	return strings.Join(out, "\n")
 }
 
 // whereisBinDirs lists the directories whereis searches for binaries.
@@ -526,7 +535,8 @@ func cmdWget(args []string, state *ShellState) string {
 	if len(args) == 0 {
 		return "wget: missing URL\nUsage: wget [OPTION]... [URL]..."
 	}
-	return fmt.Sprintf("--2026-02-14 09:44:12--  %s\nResolving failed: Temporary failure in name resolution.\nwget: unable to resolve host address", args[len(args)-1])
+	ts := time.Now().UTC().Format("2006-01-02 15:04:05")
+	return fmt.Sprintf("--%s--  %s\nResolving failed: Temporary failure in name resolution.\nwget: unable to resolve host address", ts, args[len(args)-1])
 }
 
 func cmdCurl(args []string, state *ShellState) string {

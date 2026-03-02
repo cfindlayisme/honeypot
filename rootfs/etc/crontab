@@ -1,3 +1,7 @@
 # /etc/crontab: system-wide crontab
 SHELL=/bin/sh
 PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+
+# m h dom mon dow user  command
+0  3    * * *   root    certbot renew --quiet
+*/5 *   * * *   root    /usr/sbin/logrotate /etc/logrotate.conf

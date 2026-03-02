@@ -12,8 +12,8 @@ import (
 func TestProcessTableNewHasSystemProcesses(t *testing.T) {
 	pt := NewProcessTable()
 	procs := pt.List()
-	if len(procs) < 4 {
-		t.Fatalf("expected at least 4 system processes, got %d", len(procs))
+	if len(procs) < 7 {
+		t.Fatalf("expected at least 7 system processes, got %d", len(procs))
 	}
 	// PID 1 should always be init.
 	if procs[0].PID != 1 || procs[0].Command != "/sbin/init" {
@@ -164,8 +164,8 @@ func TestProcessTableConcurrentAddRemove(t *testing.T) {
 	// Only system processes should remain.
 	procs := pt.List()
 	for _, p := range procs {
-		if p.Start != "Dec05" {
-			t.Errorf("non-system process remaining: PID=%d Command=%q", p.PID, p.Command)
+		if p.Start != "Jul26" && p.Start != "09:41" {
+			t.Errorf("non-system process remaining: PID=%d Command=%q Start=%q", p.PID, p.Command, p.Start)
 		}
 	}
 }
@@ -286,7 +286,7 @@ func TestFormatWNoSessions(t *testing.T) {
 
 func TestCloneFSIndependence(t *testing.T) {
 	embedFS := fstest.MapFS{
-		"rootfs/etc/hostname": &fstest.MapFile{Data: []byte("raspberrypi\n")},
+		"rootfs/etc/hostname": &fstest.MapFile{Data: []byte("mx1\n")},
 		"rootfs/etc/passwd":   &fstest.MapFile{Data: []byte("root:x:0:0:root:/root:/bin/bash\n")},
 	}
 	original := models.BuildFS(embedFS)
@@ -305,14 +305,14 @@ func TestCloneFSIndependence(t *testing.T) {
 	if hostnameOrig == nil {
 		t.Fatal("could not resolve /etc/hostname in original")
 	}
-	if hostnameOrig.Content != "raspberrypi\n" {
+	if hostnameOrig.Content != "mx1\n" {
 		t.Errorf("original was mutated: got %q", hostnameOrig.Content)
 	}
 }
 
 func TestCloneFSDeepStructure(t *testing.T) {
 	embedFS := fstest.MapFS{
-		"rootfs/etc/hostname":  &fstest.MapFile{Data: []byte("raspberrypi\n")},
+		"rootfs/etc/hostname":  &fstest.MapFile{Data: []byte("mx1\n")},
 		"rootfs/etc/passwd":    &fstest.MapFile{Data: []byte("root:x:0:0:root:/root:/bin/bash\n")},
 		"rootfs/root/.bashrc":  &fstest.MapFile{Data: []byte("# ~/.bashrc\n")},
 		"rootfs/root/.profile": &fstest.MapFile{Data: []byte("# ~/.profile\n")},
@@ -338,7 +338,7 @@ func TestCloneFSDeepStructure(t *testing.T) {
 
 func TestCloneFSConcurrent(t *testing.T) {
 	embedFS := fstest.MapFS{
-		"rootfs/etc/hostname": &fstest.MapFile{Data: []byte("raspberrypi\n")},
+		"rootfs/etc/hostname": &fstest.MapFile{Data: []byte("mx1\n")},
 		"rootfs/etc/passwd":   &fstest.MapFile{Data: []byte("root:x:0:0:root:/root:/bin/bash\n")},
 	}
 	original := models.BuildFS(embedFS)
@@ -350,7 +350,7 @@ func TestCloneFSConcurrent(t *testing.T) {
 			defer wg.Done()
 			clone := models.CloneFS(original)
 			h := models.Resolve(clone, "/", "/etc/hostname")
-			if h == nil || h.Content != "raspberrypi\n" {
+			if h == nil || h.Content != "mx1\n" {
 				t.Error("clone produced incorrect result")
 			}
 			// Mutate clone to verify isolation.
@@ -361,7 +361,7 @@ func TestCloneFSConcurrent(t *testing.T) {
 
 	// Original must be intact.
 	h := models.Resolve(original, "/", "/etc/hostname")
-	if h.Content != "raspberrypi\n" {
+	if h.Content != "mx1\n" {
 		t.Errorf("original mutated after concurrent clones: %q", h.Content)
 	}
 }
@@ -436,7 +436,7 @@ func TestLogChannelConcurrent(t *testing.T) {
 
 func TestConcurrentSessions(t *testing.T) {
 	embedFS := fstest.MapFS{
-		"rootfs/etc/hostname":  &fstest.MapFile{Data: []byte("raspberrypi\n")},
+		"rootfs/etc/hostname":  &fstest.MapFile{Data: []byte("mx1\n")},
 		"rootfs/etc/passwd":    &fstest.MapFile{Data: []byte("root:x:0:0:root:/root:/bin/bash\n")},
 		"rootfs/root/.bashrc":  &fstest.MapFile{Data: []byte("# ~/.bashrc\n")},
 		"rootfs/root/.profile": &fstest.MapFile{Data: []byte("# ~/.profile\n")},

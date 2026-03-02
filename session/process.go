@@ -52,17 +52,20 @@ type ProcessTable struct {
 }
 
 // NewProcessTable creates a process table pre-populated with the system
-// daemons a Raspberry Pi would normally be running.
+// daemons a typical Debian mailserver would be running.
 func NewProcessTable() *ProcessTable {
 	pt := &ProcessTable{
 		processes: make(map[int]*Process),
 		nextPID:   1300,
 	}
 	system := []*Process{
-		{PID: 1, User: "root", CPU: "0.0", Mem: "0.1", VSZ: 33552, RSS: 8192, TTY: "?", Stat: "Ss", Start: "Dec05", Time: "1:42", Command: "/sbin/init"},
-		{PID: 218, User: "root", CPU: "0.0", Mem: "0.1", VSZ: 24284, RSS: 5632, TTY: "?", Stat: "Ss", Start: "Dec05", Time: "0:12", Command: "/lib/systemd/systemd-journald"},
-		{PID: 312, User: "root", CPU: "0.0", Mem: "0.0", VSZ: 15420, RSS: 4864, TTY: "?", Stat: "Ss", Start: "Dec05", Time: "0:00", Command: "sshd: /usr/sbin/sshd"},
-		{PID: 398, User: "avahi", CPU: "0.0", Mem: "0.0", VSZ: 7512, RSS: 3328, TTY: "?", Stat: "Ss", Start: "Dec05", Time: "0:22", Command: "avahi-daemon: running [raspberrypi.local]"},
+		{PID: 1, User: "root", CPU: "0.0", Mem: "0.0", VSZ: 33552, RSS: 8192, TTY: "?", Stat: "Ss", Start: "Jul26", Time: "3:12", Command: "/sbin/init"},
+		{PID: 218, User: "root", CPU: "0.0", Mem: "0.0", VSZ: 24284, RSS: 5632, TTY: "?", Stat: "Ss", Start: "Jul26", Time: "1:48", Command: "/lib/systemd/systemd-journald"},
+		{PID: 312, User: "root", CPU: "0.0", Mem: "0.0", VSZ: 15420, RSS: 4864, TTY: "?", Stat: "Ss", Start: "Jul26", Time: "0:05", Command: "sshd: /usr/sbin/sshd"},
+		{PID: 350, User: "root", CPU: "0.0", Mem: "0.0", VSZ: 8536, RSS: 3200, TTY: "?", Stat: "Ss", Start: "Jul26", Time: "0:42", Command: "/usr/sbin/cron -f"},
+		{PID: 425, User: "root", CPU: "0.0", Mem: "0.0", VSZ: 52880, RSS: 5248, TTY: "?", Stat: "Ss", Start: "Jul26", Time: "2:31", Command: "/usr/lib/postfix/sbin/master -w"},
+		{PID: 428, User: "postfix", CPU: "0.0", Mem: "0.0", VSZ: 53072, RSS: 4736, TTY: "?", Stat: "S", Start: "Jul26", Time: "0:14", Command: "qmgr -l -t unix -u"},
+		{PID: 430, User: "postfix", CPU: "0.0", Mem: "0.0", VSZ: 52936, RSS: 4608, TTY: "?", Stat: "S", Start: "09:41", Time: "0:00", Command: "pickup -l -t unix -u -c"},
 	}
 	for _, p := range system {
 		pt.processes[p.PID] = p
@@ -169,7 +172,7 @@ func (pt *ProcessTable) FormatW() string {
 		sessions = append(sessions, fmt.Sprintf("%-8s %-8s %-16s %-8s %6s %6s %6s %s",
 			p.User, p.TTY, "-", p.Start, "0.00s", "0.01s", "0.00s", p.Command))
 	}
-	header := " 09:44:12 up 71 days, 22:31,  1 user,  load average: 0.08, 0.03, 0.01\n" +
+	header := " 09:44:12 up 247 days,  6:18,  1 user,  load average: 0.12, 0.08, 0.03\n" +
 		"USER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT"
 	if len(sessions) > 0 {
 		return header + "\n" + strings.Join(sessions, "\n")

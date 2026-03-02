@@ -34,6 +34,9 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.SMTP.Domain != "honeypot.local" {
 		t.Errorf("SMTP.Domain = %q", cfg.SMTP.Domain)
 	}
+	if cfg.SSH.Hostname != "mx1" {
+		t.Errorf("SSH.Hostname = %q, want mx1", cfg.SSH.Hostname)
+	}
 }
 
 func TestLoadConfigFileNotFound(t *testing.T) {

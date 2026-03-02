@@ -6,6 +6,7 @@ listen_addr = :2222
 host_key_path = host_key
 log_file = honeypot.log
 session_log_file = ssh_sessions.log
+hostname = mx1
 
 [smtp]
 enabled = true

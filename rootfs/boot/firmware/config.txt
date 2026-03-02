@@ -1,4 +1,0 @@
-# Raspberry Pi firmware config
-[all]
-arm_64bit=1
-kernel=kernel8.img

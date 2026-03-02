@@ -248,8 +248,8 @@ func TestCatSSHKeys(t *testing.T) {
 		"/root/.ssh/id_rsa",
 		"/root/.ssh/authorized_keys",
 		"/root/.ssh/id_ed25519",
-		"/home/pi/.ssh/id_rsa",
-		"/home/pi/.ssh/authorized_keys",
+		"/home/postfix/.ssh/id_rsa",
+		"/home/postfix/.ssh/authorized_keys",
 	}
 	for _, p := range keyPaths {
 		out := Execute("cat "+p, s)

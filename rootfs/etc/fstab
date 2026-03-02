@@ -1,3 +1,4 @@
 proc            /proc           proc    defaults          0       0
-PARTUUID=fb33757d-01  /boot/firmware  vfat    defaults          0       2
-PARTUUID=fb33757d-02  /               ext4    defaults,noatime  0       1
+UUID=a1b2c3d4-e5f6-7890-abcd-ef1234567890  /               ext4    errors=remount-ro 0       1
+UUID=b2c3d4e5-f6a7-8901-bcde-f12345678901  /boot           ext2    defaults          0       2
+UUID=c3d4e5f6-a7b8-9012-cdef-123456789012  none            swap    sw                0       0

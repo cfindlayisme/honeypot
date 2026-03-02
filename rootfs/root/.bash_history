@@ -1,5 +1,7 @@
 apt update
 apt upgrade -y
-raspi-config
-vcgencmd measure_temp
+postqueue -p
+postconf -n
+journalctl -u postfix --no-pager -n 50
+certbot renew --dry-run
 df -h

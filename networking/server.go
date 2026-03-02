@@ -20,6 +20,7 @@ type Server struct {
 	config        *ssh.ServerConfig
 	logger        *models.Logger
 	sessionLogger *models.SessionLogger
+	hostname      string
 	embedFS       fs.FS
 	// baseFS is the template filesystem built once at startup.
 	// Each session gets a deep clone via models.CloneFS.
@@ -32,10 +33,11 @@ type Server struct {
 }
 
 // NewServer creates a new SSH honeypot server.
-func NewServer(hostKey ssh.Signer, logger *models.Logger, sessionLogger *models.SessionLogger, embedFS fs.FS) *Server {
+func NewServer(hostKey ssh.Signer, logger *models.Logger, sessionLogger *models.SessionLogger, hostname string, embedFS fs.FS) *Server {
 	s := &Server{
 		logger:        logger,
 		sessionLogger: sessionLogger,
+		hostname:      hostname,
 		embedFS:       embedFS,
 		baseFS:        models.BuildFS(embedFS),
 	}
@@ -133,6 +135,7 @@ func (s *Server) HandleConnection(tcpConn net.Conn) {
 			CWD:        "/root",
 			FS:         models.CloneFS(s.baseFS),
 			User:       sshConn.User(),
+			Hostname:   s.hostname,
 			Processes:  session.NewProcessTable(),
 			LogCh:      logCh,
 			SessionID:  sessionID,

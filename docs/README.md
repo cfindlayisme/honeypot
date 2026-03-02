@@ -1,6 +1,6 @@
 # SSH & SMTP Honeypot
 
-A lightweight SSH and SMTP honeypot written in Go. The SSH honeypot emulates a Raspberry Pi 4 running Debian 12 (Bookworm), accepts `root/root` credentials and presents a realistic shell environment with a virtual filesystem. The SMTP honeypot emulates Postfix, accepts any message, and stores it for analysis. All attacker activity is logged.
+A lightweight SSH and SMTP honeypot written in Go. The SSH honeypot emulates a company mailserver (Xeon E5-2620 v4, 64GB RAM) running Debian 12 (Bookworm) with Postfix, accepts `root/root` credentials and presents a realistic shell environment with a virtual filesystem. The hostname is configurable (default: `mx1`). The SMTP honeypot emulates Postfix, accepts any message, and stores it for analysis. All attacker activity is logged.
 
 ## Architecture
 
@@ -27,6 +27,7 @@ All settings are managed via `config.ini`. Copy `config.ini.sample` to `config.i
 listen_addr = :2222
 host_key_path = host_key
 log_file = honeypot.log
+hostname = mx1
 
 [smtp]
 enabled = true
@@ -44,6 +45,7 @@ If `config.ini` is not present, defaults are used (SSH on `:2222`, SMTP on `:252
 | `[ssh]` | `host_key_path` | `host_key` | Path to SSH host key (auto-generated if missing) |
 | `[ssh]` | `log_file` | `honeypot.log` | SSH per-command log file (JSON-lines) |
 | `[ssh]` | `session_log_file` | `ssh_sessions.log` | SSH session documents log file (JSON-lines) |
+| `[ssh]` | `hostname` | `mx1` | Hostname shown in prompt, uname, etc. |
 | `[smtp]` | `enabled` | `true` | Enable/disable SMTP honeypot |
 | `[smtp]` | `listen_addr` | `:2525` | SMTP listen address |
 | `[smtp]` | `domain` | `honeypot.local` | Domain shown in SMTP banner and EHLO |
@@ -59,7 +61,7 @@ If `config.ini` is not present, defaults are used (SSH on `:2222`, SMTP on `:252
 
 ### `models`
 - **FSEntry**: Virtual filesystem tree (directories, files, permissions, ownership)
-- **BuildFS(embed.FS)**: Constructs the full Pi filesystem and loads content from embedded files
+- **BuildFS(embed.FS)**: Constructs the full mailserver filesystem and loads content from embedded files
 - **CloneFS()**: Deep-copies a filesystem tree so each session gets an independent copy
 - **Resolve()**: Path resolution with `.` / `..` / relative support
 - **FormatLS()**: Generates realistic `ls` / `ls -la` output
@@ -72,7 +74,7 @@ If `config.ini` is not present, defaults are used (SSH on `:2222`, SMTP on `:252
 - **ServeShell()**: PTY byte-by-byte input loop (handles Enter, Backspace, Ctrl-C/D/U) with 10-minute idle timeout and 64KB line buffer limit
 - **HandleSession()**: SSH request dispatcher (pty-req, shell, exec) with clean teardown
 - **Execute()**: Command parser and handler dispatch (enforces a 64KB max command length)
-- **Command handlers**: `ls`, `cat`, `cd`, `pwd`, `echo`, `uname`, `ps`, `free`, `df`, `env`, `ip`, `ifconfig`, `lscpu`, `lsblk`, `vcgencmd`, `wget`, `curl`, `history`, `w`, and more
+- **Command handlers**: `ls`, `cat`, `cd`, `pwd`, `echo`, `uname`, `ps`, `free`, `df`, `env`, `ip`, `ifconfig`, `lscpu`, `lsblk`, `wget`, `curl`, `history`, `date`, `w`, and more
 
 ### `networking`
 - **Server**: SSH server setup with host key and auth config

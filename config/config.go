@@ -13,6 +13,7 @@ type SSHConfig struct {
 	HostKeyPath    string
 	LogFile        string
 	SessionLogFile string
+	Hostname       string
 }
 
 // SMTPConfig holds SMTP honeypot settings.
@@ -38,6 +39,7 @@ func DefaultConfig() *Config {
 			HostKeyPath:    "host_key",
 			LogFile:        "honeypot.log",
 			SessionLogFile: "ssh_sessions.log",
+			Hostname:       "mx1",
 		},
 		SMTP: SMTPConfig{
 			Enabled:    true,
@@ -121,6 +123,11 @@ func (c *Config) set(section, key, value string) error {
 			c.SSH.LogFile = value
 		case "session_log_file":
 			c.SSH.SessionLogFile = value
+		case "hostname":
+			if len(value) > 253 {
+				return fmt.Errorf("hostname too long (max 253 chars)")
+			}
+			c.SSH.Hostname = value
 		default:
 			return fmt.Errorf("unknown ssh key %q", key)
 		}

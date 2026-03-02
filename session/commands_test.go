@@ -11,11 +11,12 @@ import (
 func testFS() *models.FSEntry {
 	// Use an in-memory fstest.MapFS to provide embedded content.
 	embedFS := fstest.MapFS{
-		"rootfs/etc/hostname":  &fstest.MapFile{Data: []byte("raspberrypi\n")},
-		"rootfs/etc/passwd":    &fstest.MapFile{Data: []byte("root:x:0:0:root:/root:/bin/bash\n")},
-		"rootfs/etc/shadow":    &fstest.MapFile{Data: []byte("root:$6$secret:19000:0:99999:7:::\n")},
-		"rootfs/root/.bashrc":  &fstest.MapFile{Data: []byte("# ~/.bashrc\nPS1='$ '\n")},
-		"rootfs/root/.profile": &fstest.MapFile{Data: []byte("# ~/.profile\n")},
+		"rootfs/etc/hostname":        &fstest.MapFile{Data: []byte("mx1\n")},
+		"rootfs/etc/passwd":          &fstest.MapFile{Data: []byte("root:x:0:0:root:/root:/bin/bash\n")},
+		"rootfs/etc/shadow":          &fstest.MapFile{Data: []byte("root:$6$secret:19000:0:99999:7:::\n")},
+		"rootfs/root/.bashrc":        &fstest.MapFile{Data: []byte("# ~/.bashrc\nPS1='$ '\n")},
+		"rootfs/root/.profile":       &fstest.MapFile{Data: []byte("# ~/.profile\n")},
+		"rootfs/root/.bash_history":  &fstest.MapFile{Data: []byte("postqueue -p\npostconf -n\njournalctl -u postfix --since today\n")},
 	}
 	return models.BuildFS(embedFS)
 }
@@ -31,6 +32,7 @@ func newState() *ShellState {
 		CWD:       "/root",
 		FS:        testFS(),
 		User:      "root",
+		Hostname:  "mx1",
 		Processes: NewProcessTable(),
 		LogCh:     logCh,
 		SessionID: "test-session",
@@ -42,23 +44,37 @@ func newState() *ShellState {
 // --- Prompt Tests ---
 
 func TestPromptRoot(t *testing.T) {
-	s := &ShellState{CWD: "/root", User: "root"}
-	if got := s.Prompt(); got != "root@raspberrypi:~# " {
-		t.Errorf("Prompt() = %q, want %q", got, "root@raspberrypi:~# ")
+	s := &ShellState{CWD: "/root", User: "root", Hostname: "mx1"}
+	if got := s.Prompt(); got != "root@mx1:~# " {
+		t.Errorf("Prompt() = %q, want %q", got, "root@mx1:~# ")
 	}
 }
 
 func TestPromptSubdir(t *testing.T) {
-	s := &ShellState{CWD: "/root/Documents", User: "root"}
-	if got := s.Prompt(); got != "root@raspberrypi:~/Documents# " {
-		t.Errorf("Prompt() = %q, want %q", got, "root@raspberrypi:~/Documents# ")
+	s := &ShellState{CWD: "/root/Documents", User: "root", Hostname: "mx1"}
+	if got := s.Prompt(); got != "root@mx1:~/Documents# " {
+		t.Errorf("Prompt() = %q, want %q", got, "root@mx1:~/Documents# ")
 	}
 }
 
 func TestPromptNonHome(t *testing.T) {
-	s := &ShellState{CWD: "/etc", User: "root"}
-	if got := s.Prompt(); got != "root@raspberrypi:/etc# " {
-		t.Errorf("Prompt() = %q, want %q", got, "root@raspberrypi:/etc# ")
+	s := &ShellState{CWD: "/etc", User: "root", Hostname: "mx1"}
+	if got := s.Prompt(); got != "root@mx1:/etc# " {
+		t.Errorf("Prompt() = %q, want %q", got, "root@mx1:/etc# ")
+	}
+}
+
+func TestPromptDefaultHostname(t *testing.T) {
+	s := &ShellState{CWD: "/root", User: "root"}
+	if got := s.Prompt(); got != "root@mx1:~# " {
+		t.Errorf("Prompt() with empty hostname = %q, want %q", got, "root@mx1:~# ")
+	}
+}
+
+func TestPromptCustomHostname(t *testing.T) {
+	s := &ShellState{CWD: "/root", User: "root", Hostname: "mail2"}
+	if got := s.Prompt(); got != "root@mail2:~# " {
+		t.Errorf("Prompt() = %q, want %q", got, "root@mail2:~# ")
 	}
 }
 
@@ -131,7 +147,7 @@ func TestCdToFile(t *testing.T) {
 func TestCatFile(t *testing.T) {
 	s := newState()
 	out := Execute("cat /etc/hostname", s)
-	if !strings.Contains(out, "raspberrypi") {
+	if !strings.Contains(out, "mx1") {
 		t.Errorf("cat /etc/hostname: %q", out)
 	}
 }
@@ -156,7 +172,7 @@ func TestCatRelativePath(t *testing.T) {
 	s := newState()
 	Execute("cd /etc", s)
 	out := Execute("cat hostname", s)
-	if !strings.Contains(out, "raspberrypi") {
+	if !strings.Contains(out, "mx1") {
 		t.Errorf("cat relative: %q", out)
 	}
 }
@@ -164,7 +180,7 @@ func TestCatRelativePath(t *testing.T) {
 func TestCatMultipleFiles(t *testing.T) {
 	s := newState()
 	out := Execute("cat /etc/hostname /etc/passwd", s)
-	if !strings.Contains(out, "raspberrypi") || !strings.Contains(out, "root:x:0:0") {
+	if !strings.Contains(out, "mx1") || !strings.Contains(out, "root:x:0:0") {
 		t.Errorf("cat multiple files: %q", out)
 	}
 }
@@ -240,28 +256,26 @@ func TestStaticCommands(t *testing.T) {
 	}{
 		{"whoami", "root"},
 		{"id", "uid=0(root)"},
-		{"hostname", "raspberrypi"},
-		{"arch", "aarch64"},
+		{"hostname", "mx1"},
+		{"arch", "x86_64"},
 		{"uname", "Linux"},
-		{"uname -a", "aarch64"},
-		{"uname -r", "6.1.0"},
-		{"uname -m", "aarch64"},
-		{"uname -n", "raspberrypi"},
+		{"uname -a", "x86_64"},
+		{"uname -r", "6.1.0-26-amd64"},
+		{"uname -m", "x86_64"},
+		{"uname -n", "mx1"},
 		{"date", "2026"},
-		{"uptime", "up 71 days"},
+		{"uptime", "up 247 days"},
 		{"ps", "/sbin/init"},
 		{"ps aux", "sshd"},
 		{"free", "Mem:"},
-		{"df", "/dev/mmcblk0p2"},
-		{"lscpu", "Cortex-A72"},
-		{"lsblk", "mmcblk0"},
+		{"df", "/dev/sda2"},
+		{"lscpu", "Xeon"},
+		{"lsblk", "sda"},
 		{"ifconfig", "eth0"},
-		{"ip a", "192.168.1.42"},
+		{"ip a", "10.0.1.25"},
 		{"ip route", "default via"},
 		{"ip link", "loopback"},
-		{"history", "apt update"},
-		{"vcgencmd measure_temp", "48.3"},
-		{"vcgencmd get_throttled", "0x0"},
+		{"history", "postqueue"},
 		{"w", "WHAT"},
 		{"env", "SHELL=/bin/bash"},
 		{"echo hello world", "hello world"},
@@ -437,7 +451,7 @@ func TestConcurrentExecute(t *testing.T) {
 
 func TestShadowPermission(t *testing.T) {
 	s := newState()
-	s.User = "pi"
+	s.User = "postfix"
 	out := Execute("cat /etc/shadow", s)
 	if !strings.Contains(out, "Permission denied") {
 		t.Errorf("shadow as non-root: %q", out)
@@ -472,11 +486,11 @@ func TestIpUnknownObject(t *testing.T) {
 	}
 }
 
-func TestVcgencmdUnknown(t *testing.T) {
+func TestVcgencmdNotFound(t *testing.T) {
 	s := newState()
-	out := Execute("vcgencmd bogus_cmd", s)
-	if !strings.Contains(out, "Unknown command") {
-		t.Errorf("vcgencmd unknown: %q", out)
+	out := Execute("vcgencmd measure_temp", s)
+	if !strings.Contains(out, "command not found") {
+		t.Errorf("vcgencmd should not exist on mailserver: %q", out)
 	}
 }
 

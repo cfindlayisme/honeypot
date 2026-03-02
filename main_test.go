@@ -18,12 +18,12 @@ func TestBuildFSLoadsEmbeddedContent(t *testing.T) {
 	}{
 		{"/etc/passwd", "root:x:0:0"},
 		{"/etc/os-release", "Debian GNU/Linux 12"},
-		{"/proc/cpuinfo", "Raspberry Pi 4"},
-		{"/etc/hostname", "raspberrypi"},
+		{"/proc/cpuinfo", "Xeon"},
+		{"/etc/hostname", "mx1"},
 		{"/root/.bashrc", "PS1"},
-		{"/boot/firmware/config.txt", "arm_64bit=1"},
-		{"/sys/class/thermal/thermal_zone0/temp", "48312"},
-		{"/home/pi/.bashrc", "bash(1)"},
+		{"/boot/grub/grub.cfg", "linux"},
+		{"/sys/class/thermal/thermal_zone0/temp", "65000"},
+		{"/etc/postfix/main.cf", "smtpd_banner"},
 	}
 
 	for _, tt := range tests {
@@ -48,6 +48,7 @@ func TestExecuteWithFS(t *testing.T) {
 		CWD:       "/root",
 		FS:        models.BuildFS(rootFS),
 		User:      "root",
+		Hostname:  "mx1",
 		Processes: session.NewProcessTable(),
 		LogCh:     logCh,
 		SessionID: "test",
@@ -63,7 +64,7 @@ func TestExecuteWithFS(t *testing.T) {
 
 	// cat /etc/hostname
 	out = session.Execute("cat /etc/hostname", state)
-	if !strings.Contains(out, "raspberrypi") {
+	if !strings.Contains(out, "mx1") {
 		t.Errorf("cat /etc/hostname: %q", out)
 	}
 
@@ -82,7 +83,7 @@ func TestExecuteWithFS(t *testing.T) {
 
 	// cat relative path
 	out = session.Execute("cat hostname", state)
-	if !strings.Contains(out, "raspberrypi") {
+	if !strings.Contains(out, "mx1") {
 		t.Errorf("cat hostname from /etc: %q", out)
 	}
 
