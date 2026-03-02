@@ -22,6 +22,9 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.SSH.ListenAddr != ":2222" {
 		t.Errorf("SSH.ListenAddr = %q", cfg.SSH.ListenAddr)
 	}
+	if cfg.SSH.SessionLogFile != "ssh_sessions.log" {
+		t.Errorf("SSH.SessionLogFile = %q", cfg.SSH.SessionLogFile)
+	}
 	if cfg.SMTP.ListenAddr != ":2525" {
 		t.Errorf("SMTP.ListenAddr = %q", cfg.SMTP.ListenAddr)
 	}
@@ -229,6 +232,24 @@ func TestLoadConfigOverlongLine(t *testing.T) {
 	_, err := LoadConfig(path)
 	if err == nil {
 		t.Error("expected error for overlong line")
+	}
+}
+
+func TestLoadConfigSessionLogFile(t *testing.T) {
+	path := writeConfig(t, `
+[ssh]
+session_log_file = /var/log/sessions.log
+`)
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SSH.SessionLogFile != "/var/log/sessions.log" {
+		t.Errorf("SSH.SessionLogFile = %q", cfg.SSH.SessionLogFile)
+	}
+	// Other defaults should remain.
+	if cfg.SSH.ListenAddr != ":2222" {
+		t.Errorf("SSH.ListenAddr = %q", cfg.SSH.ListenAddr)
 	}
 }
 

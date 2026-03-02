@@ -74,6 +74,26 @@ func TestExtractIPSpecialCharacters(t *testing.T) {
 	}
 }
 
+func TestReverseLookupInvalidIP(t *testing.T) {
+	result := ReverseLookup("999.999.999.999")
+	if result != "" {
+		t.Errorf("expected empty for invalid IP, got %q", result)
+	}
+}
+
+func TestReverseLookupLocalhost(t *testing.T) {
+	// Localhost typically resolves. Just verify it doesn't panic.
+	result := ReverseLookup("127.0.0.1")
+	_ = result
+}
+
+func TestReverseLookupEmptyString(t *testing.T) {
+	result := ReverseLookup("")
+	if result != "" {
+		t.Errorf("expected empty for empty IP, got %q", result)
+	}
+}
+
 func TestExtractIPInjectionAttempts(t *testing.T) {
 	// These simulate crafted remote addresses that an attacker might send.
 	injections := []string{

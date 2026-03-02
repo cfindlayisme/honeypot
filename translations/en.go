@@ -23,4 +23,6 @@ var en = map[string]string{
 	"main.ssh_started":        "SSH honeypot started on %s",
 	"main.smtp_started":       "SMTP honeypot started on %s",
 	"main.shutting_down":      "honeypot shutting down",
+	"main.session_log_error":  "failed to open session log file: %v",
+	"server.session_log_error": "failed to write session log: %v",
 }

@@ -26,12 +26,18 @@ func main() {
 	}
 	defer sshLogger.Close()
 
+	sessionLogger, err := models.NewSessionLogger(cfg.SSH.SessionLogFile)
+	if err != nil {
+		log.Fatal(translations.T("main.session_log_error", err))
+	}
+	defer sessionLogger.Close()
+
 	hostKey, err := utils.LoadOrGenerateHostKey(cfg.SSH.HostKeyPath)
 	if err != nil {
 		log.Fatal(translations.T("main.hostkey_error", err))
 	}
 
-	server := networking.NewServer(hostKey, sshLogger, rootFS)
+	server := networking.NewServer(hostKey, sshLogger, sessionLogger, rootFS)
 
 	sshLogger.Log(nil, "", "", models.EventServerStarted)
 	log.Println(translations.T("main.ssh_started", cfg.SSH.ListenAddr))

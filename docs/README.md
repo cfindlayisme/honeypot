@@ -42,7 +42,8 @@ If `config.ini` is not present, defaults are used (SSH on `:2222`, SMTP on `:252
 |---------|-----|---------|-------------|
 | `[ssh]` | `listen_addr` | `:2222` | SSH listen address |
 | `[ssh]` | `host_key_path` | `host_key` | Path to SSH host key (auto-generated if missing) |
-| `[ssh]` | `log_file` | `honeypot.log` | SSH session log file (JSON-lines) |
+| `[ssh]` | `log_file` | `honeypot.log` | SSH per-command log file (JSON-lines) |
+| `[ssh]` | `session_log_file` | `ssh_sessions.log` | SSH session documents log file (JSON-lines) |
 | `[smtp]` | `enabled` | `true` | Enable/disable SMTP honeypot |
 | `[smtp]` | `listen_addr` | `:2525` | SMTP listen address |
 | `[smtp]` | `domain` | `honeypot.local` | Domain shown in SMTP banner and EHLO |
@@ -249,6 +250,30 @@ All SSH commands are logged to `honeypot.log` (configurable) as JSON-lines:
 ```
 
 Each SSH connection is assigned a UUID v4 session ID, so all commands from the same session can be correlated. Session lifecycle events (`<connected>`, `<disconnected>`, `<idle-timeout>`, `<ctrl-d>`) are also logged. Failed connection attempts are logged with `<login-attempt>` (wrong credentials) and `<handshake-failed>` (protocol errors) events using a null session ID. Server lifecycle events (`<server-started>`, `<server-stopped>`) are logged to both SSH and SMTP log files also using a null session ID.
+
+## SSH Session Documents
+
+In addition to per-command logs, completed SSH sessions are written as full JSON documents to `ssh_sessions.log` (configurable via `session_log_file`). A session document is written only when the attacker successfully authenticates and executes at least one command. Failed auth attempts and probe connections are not recorded.
+
+```json
+{
+  "ip": "192.168.1.100",
+  "rdns": "attacker.example.com",
+  "user": "root",
+  "password": "root",
+  "session_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "timestamp": {
+    "session_start": "2026-03-01T00:00:00Z",
+    "session_end": "2026-03-01T00:05:00Z"
+  },
+  "commands": [
+    {"timestamp": "2026-03-01T00:00:01Z", "command": "ls"},
+    {"timestamp": "2026-03-01T00:00:02Z", "command": "cat /etc/passwd"}
+  ]
+}
+```
+
+Each document includes reverse DNS lookup results, the password used for authentication, and a capped list of commands (max 10,000 per session).
 
 ## Supported SSH Commands
 

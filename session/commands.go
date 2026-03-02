@@ -12,18 +12,20 @@ import (
 // ShellState holds per-session state. Each SSH session gets its own
 // instance with an independent filesystem clone and process table.
 type ShellState struct {
-	CWD       string
-	FS        *models.FSEntry
-	User      string
-	Processes *ProcessTable
-	LogCh     chan<- models.SessionLog
-	SessionID string
-	IP        string
-	TTY       string
-	ShellPID  int
+	CWD        string
+	FS         *models.FSEntry
+	User       string
+	Processes  *ProcessTable
+	LogCh      chan<- models.SessionLog
+	SessionID  string
+	IP         string
+	TTY        string
+	ShellPID   int
+	SSHSession *models.SSHSession
 }
 
 // SendLog sends a log entry through the session's log channel.
+// Non-event commands are also recorded in the SSHSession document.
 func (s *ShellState) SendLog(command string) {
 	if s.LogCh == nil {
 		return
@@ -34,6 +36,10 @@ func (s *ShellState) SendLog(command string) {
 		IP:        s.IP,
 		Username:  s.User,
 		Command:   command,
+	}
+	// Record user commands (not lifecycle events) in the session document.
+	if s.SSHSession != nil && !strings.HasPrefix(command, "<") {
+		s.SSHSession.AddCommand(command)
 	}
 }
 

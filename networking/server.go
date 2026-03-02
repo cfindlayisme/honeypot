@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"log"
 	"net"
+	"sync"
 
 	"honeypot/models"
 	"honeypot/session"
@@ -16,20 +17,27 @@ import (
 
 // Server holds the SSH server configuration and dependencies.
 type Server struct {
-	config  *ssh.ServerConfig
-	logger  *models.Logger
-	embedFS fs.FS
+	config        *ssh.ServerConfig
+	logger        *models.Logger
+	sessionLogger *models.SessionLogger
+	embedFS       fs.FS
 	// baseFS is the template filesystem built once at startup.
 	// Each session gets a deep clone via models.CloneFS.
 	baseFS *models.FSEntry
+
+	// acceptedPasswords stores passwords from successful PasswordCallback
+	// invocations, keyed by remote address. Entries are consumed in
+	// HandleConnection after the handshake completes.
+	acceptedPasswords sync.Map
 }
 
 // NewServer creates a new SSH honeypot server.
-func NewServer(hostKey ssh.Signer, logger *models.Logger, embedFS fs.FS) *Server {
+func NewServer(hostKey ssh.Signer, logger *models.Logger, sessionLogger *models.SessionLogger, embedFS fs.FS) *Server {
 	s := &Server{
-		logger:  logger,
-		embedFS: embedFS,
-		baseFS:  models.BuildFS(embedFS),
+		logger:        logger,
+		sessionLogger: sessionLogger,
+		embedFS:       embedFS,
+		baseFS:        models.BuildFS(embedFS),
 	}
 
 	config := &ssh.ServerConfig{
@@ -37,6 +45,7 @@ func NewServer(hostKey ssh.Signer, logger *models.Logger, embedFS fs.FS) *Server
 			remoteIP := ExtractIP(conn.RemoteAddr().String())
 			if conn.User() == "root" && string(password) == "root" {
 				log.Println(translations.T("server.login_accepted", conn.RemoteAddr(), conn.User()))
+				s.acceptedPasswords.Store(conn.RemoteAddr().String(), string(password))
 				return nil, nil
 			}
 			log.Println(translations.T("server.login_rejected", conn.RemoteAddr(), conn.User()))
@@ -86,8 +95,20 @@ func (s *Server) HandleConnection(tcpConn net.Conn) {
 	}
 	defer sshConn.Close()
 
+	// Retrieve and clean up the accepted password.
+	password := ""
+	if pw, ok := s.acceptedPasswords.LoadAndDelete(tcpConn.RemoteAddr().String()); ok {
+		password, _ = pw.(string)
+	}
+
+	// Reverse DNS lookup (best-effort, non-blocking for session start).
+	rdns := ReverseLookup(remoteIP)
+
 	s.logger.Log(models.StringPtr(sessionID), remoteIP, sshConn.User(), models.EventConnected)
 	go ssh.DiscardRequests(reqs)
+
+	// Build the session document that will be populated during the connection.
+	sshSession := models.NewSSHSession(remoteIP, rdns, sshConn.User(), password, sessionID)
 
 	ttyCounter := 0
 	for newChan := range chans {
@@ -109,19 +130,29 @@ func (s *Server) HandleConnection(tcpConn net.Conn) {
 		go drainLogs(logCh, s.logger)
 
 		state := &session.ShellState{
-			CWD:       "/root",
-			FS:        models.CloneFS(s.baseFS),
-			User:      sshConn.User(),
-			Processes: session.NewProcessTable(),
-			LogCh:     logCh,
-			SessionID: sessionID,
-			IP:        remoteIP,
-			TTY:       tty,
+			CWD:        "/root",
+			FS:         models.CloneFS(s.baseFS),
+			User:       sshConn.User(),
+			Processes:  session.NewProcessTable(),
+			LogCh:      logCh,
+			SessionID:  sessionID,
+			IP:         remoteIP,
+			TTY:        tty,
+			SSHSession: sshSession,
 		}
 		go func() {
 			session.HandleSession(channel, requests, state)
 			close(logCh)
 		}()
+	}
+
+	// All channels have closed — finalize and persist the session document.
+	// Only log sessions that had at least one command (skip probes/immediate disconnects).
+	sshSession.Finalize()
+	if s.sessionLogger != nil && len(sshSession.Commands) > 0 {
+		if err := s.sessionLogger.LogSession(sshSession); err != nil {
+			log.Println(translations.T("server.session_log_error", err))
+		}
 	}
 }
 
@@ -141,4 +172,14 @@ func ExtractIP(addr string) string {
 		return addr
 	}
 	return host
+}
+
+// ReverseLookup performs a reverse DNS lookup for the given IP.
+// Returns the first PTR record, or an empty string on failure.
+func ReverseLookup(ip string) string {
+	names, err := net.LookupAddr(ip)
+	if err != nil || len(names) == 0 {
+		return ""
+	}
+	return names[0]
 }

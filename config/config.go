@@ -9,9 +9,10 @@ import (
 
 // SSHConfig holds SSH honeypot settings.
 type SSHConfig struct {
-	ListenAddr  string
-	HostKeyPath string
-	LogFile     string
+	ListenAddr     string
+	HostKeyPath    string
+	LogFile        string
+	SessionLogFile string
 }
 
 // SMTPConfig holds SMTP honeypot settings.
@@ -33,9 +34,10 @@ type Config struct {
 func DefaultConfig() *Config {
 	return &Config{
 		SSH: SSHConfig{
-			ListenAddr:  ":2222",
-			HostKeyPath: "host_key",
-			LogFile:     "honeypot.log",
+			ListenAddr:     ":2222",
+			HostKeyPath:    "host_key",
+			LogFile:        "honeypot.log",
+			SessionLogFile: "ssh_sessions.log",
 		},
 		SMTP: SMTPConfig{
 			Enabled:    true,
@@ -117,6 +119,8 @@ func (c *Config) set(section, key, value string) error {
 			c.SSH.HostKeyPath = value
 		case "log_file":
 			c.SSH.LogFile = value
+		case "session_log_file":
+			c.SSH.SessionLogFile = value
 		default:
 			return fmt.Errorf("unknown ssh key %q", key)
 		}
