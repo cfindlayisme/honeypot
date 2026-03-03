@@ -5,6 +5,7 @@ import (
 	"honeypot/models"
 	"honeypot/translations"
 	"path"
+	"sort"
 	"strings"
 	"time"
 )
@@ -23,6 +24,14 @@ type ShellState struct {
 	TTY        string
 	ShellPID   int
 	SSHSession *models.SSHSession
+	// StdinPipe holds the output of the previous pipeline stage. It is
+	// empty for the first command in a pipeline and set automatically by
+	// Execute when processing pipes.
+	StdinPipe string
+	// InPipeline is true when the current command is part of a multi-stage
+	// pipeline. Commands like ls use this to switch to one-per-line output,
+	// matching real shell behaviour where ls detects a non-TTY stdout.
+	InPipeline bool
 }
 
 // SendLog sends a log entry through the session's log channel.
@@ -142,6 +151,12 @@ func init() {
 		"whereis": cmdWhereis,
 		"which":   cmdWhich,
 		"type":    cmdType,
+		"grep":    cmdGrep,
+		"head":    cmdHead,
+		"tail":    cmdTail,
+		"wc":      cmdWc,
+		"sort":    cmdSort,
+		"uniq":    cmdUniq,
 	}
 }
 
@@ -150,7 +165,14 @@ func init() {
 // of real shells that cap ARG_MAX.
 const MaxCommandLength = 64 * 1024
 
-// Execute parses and runs a command line.
+// MaxPipelineStages is the maximum number of commands that can be chained
+// together with pipes. Exceeding this limit returns an error similar to
+// what bash produces when the process limit is hit.
+const MaxPipelineStages = 12
+
+// Execute parses and runs a command line, supporting pipes (|).
+// The full command line (including pipes) is what callers log, so
+// piped commands appear naturally in session logs.
 func Execute(cmdLine string, state *ShellState) string {
 	cmdLine = strings.TrimSpace(cmdLine)
 	if cmdLine == "" {
@@ -161,7 +183,77 @@ func Execute(cmdLine string, state *ShellState) string {
 		return translations.T("cmd.not_found", cmdLine[:20]+"...")
 	}
 
+	// Split on pipe operator.
+	stages := splitPipeline(cmdLine)
+
+	if len(stages) > MaxPipelineStages {
+		return translations.T("cmd.pipe_limit", MaxPipelineStages)
+	}
+
+	isPipeline := len(stages) > 1
+	state.InPipeline = isPipeline
+
+	// Execute each stage, feeding the previous output as StdinPipe.
+	var output string
+	for i, stage := range stages {
+		stage = strings.TrimSpace(stage)
+		if stage == "" {
+			continue
+		}
+		if i == 0 {
+			state.StdinPipe = ""
+		} else {
+			state.StdinPipe = output
+		}
+		output = executeOne(stage, state)
+	}
+	// Clear pipeline state so it doesn't leak into subsequent commands.
+	state.StdinPipe = ""
+	state.InPipeline = false
+	return output
+}
+
+// splitPipeline splits a command line on single unquoted pipe characters.
+// Double pipes (||) and pipes inside quotes are not treated as operators.
+func splitPipeline(cmdLine string) []string {
+	var stages []string
+	var current strings.Builder
+	inSingle := false
+	inDouble := false
+
+	for i := 0; i < len(cmdLine); i++ {
+		ch := cmdLine[i]
+		switch {
+		case ch == '\'' && !inDouble:
+			inSingle = !inSingle
+			current.WriteByte(ch)
+		case ch == '"' && !inSingle:
+			inDouble = !inDouble
+			current.WriteByte(ch)
+		case ch == '|' && !inSingle && !inDouble:
+			// Don't split on || (logical OR) — treat as literal.
+			if i+1 < len(cmdLine) && cmdLine[i+1] == '|' {
+				current.WriteByte('|')
+				current.WriteByte('|')
+				i++ // skip the second |
+			} else {
+				stages = append(stages, current.String())
+				current.Reset()
+			}
+		default:
+			current.WriteByte(ch)
+		}
+	}
+	stages = append(stages, current.String())
+	return stages
+}
+
+// executeOne runs a single (non-piped) command.
+func executeOne(cmdLine string, state *ShellState) string {
 	parts := strings.Fields(cmdLine)
+	if len(parts) == 0 {
+		return ""
+	}
 	name := parts[0]
 	args := parts[1:]
 
@@ -229,12 +321,18 @@ func cmdLs(args []string, state *ShellState) string {
 		return fmt.Sprintf("ls: cannot access '%s': No such file or directory", path)
 	}
 
-	return models.FormatLS(entry, showAll, longFmt)
+	out := models.FormatLS(entry, showAll, longFmt)
+	// When piped, ls outputs one entry per line (real ls detects non-TTY stdout).
+	if state.InPipeline && !longFmt && entry.IsDir {
+		out = models.FormatLSOneLine(entry, showAll)
+	}
+	return out
 }
 
 func cmdCat(args []string, state *ShellState) string {
 	if len(args) == 0 {
-		return ""
+		// No file args — read from stdin pipe (like real cat).
+		return strings.TrimRight(state.StdinPipe, "\n")
 	}
 
 	var outputs []string
@@ -600,4 +698,394 @@ func cmdCurl(args []string, state *ShellState) string {
 		return "curl: try 'curl --help' for more information"
 	}
 	return fmt.Sprintf("curl: (6) Could not resolve host: %s", args[len(args)-1])
+}
+
+// --- Pipe-aware command implementations ---
+
+func cmdGrep(args []string, state *ShellState) string {
+	if len(args) == 0 {
+		return "Usage: grep [OPTION]... PATTERNS [FILE]..."
+	}
+
+	// Parse flags.
+	invert := false
+	ignoreCase := false
+	countOnly := false
+	lineNumbers := false
+	var pattern string
+	var files []string
+
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") && pattern == "" {
+			for _, ch := range a[1:] {
+				switch ch {
+				case 'v':
+					invert = true
+				case 'i':
+					ignoreCase = true
+				case 'c':
+					countOnly = true
+				case 'n':
+					lineNumbers = true
+				}
+			}
+		} else if pattern == "" {
+			pattern = a
+		} else {
+			files = append(files, a)
+		}
+	}
+
+	if pattern == "" {
+		return "Usage: grep [OPTION]... PATTERNS [FILE]..."
+	}
+
+	// Determine input: files or stdin pipe.
+	var input string
+	var errors []string
+	if len(files) > 0 {
+		var parts []string
+		for _, f := range files {
+			entry := models.Resolve(state.FS, state.CWD, f)
+			if entry == nil {
+				errors = append(errors, fmt.Sprintf("grep: %s: No such file or directory", f))
+				continue
+			}
+			if entry.IsDir {
+				errors = append(errors, fmt.Sprintf("grep: %s: Is a directory", f))
+				continue
+			}
+			parts = append(parts, strings.TrimRight(entry.Content, "\n"))
+		}
+		input = strings.Join(parts, "\n")
+	} else {
+		input = state.StdinPipe
+	}
+
+	// If we only got errors and no actual content, return the errors.
+	if input == "" && len(errors) > 0 {
+		return strings.Join(errors, "\n")
+	}
+	if input == "" {
+		return ""
+	}
+
+	if ignoreCase {
+		pattern = strings.ToLower(pattern)
+	}
+
+	lines := strings.Split(strings.TrimRight(input, "\n"), "\n")
+	var matches []string
+	count := 0
+	for i, line := range lines {
+		compareLine := line
+		if ignoreCase {
+			compareLine = strings.ToLower(line)
+		}
+		matched := strings.Contains(compareLine, pattern)
+		if invert {
+			matched = !matched
+		}
+		if matched {
+			count++
+			if !countOnly {
+				if lineNumbers {
+					matches = append(matches, fmt.Sprintf("%d:%s", i+1, line))
+				} else {
+					matches = append(matches, line)
+				}
+			}
+		}
+	}
+
+	// Prepend any file errors.
+	var result []string
+	result = append(result, errors...)
+	if countOnly {
+		result = append(result, fmt.Sprintf("%d", count))
+	} else {
+		result = append(result, matches...)
+	}
+	return strings.Join(result, "\n")
+}
+
+func cmdHead(args []string, state *ShellState) string {
+	n := 10
+	var files []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "-n" && i+1 < len(args) {
+			fmt.Sscanf(args[i+1], "%d", &n)
+			i++
+		} else if strings.HasPrefix(args[i], "-") && !strings.HasPrefix(args[i], "--") {
+			fmt.Sscanf(args[i][1:], "%d", &n)
+		} else if !strings.HasPrefix(args[i], "-") {
+			files = append(files, args[i])
+		}
+	}
+	if n < 0 {
+		n = 0
+	}
+
+	var input string
+	if len(files) > 0 {
+		var parts []string
+		for _, f := range files {
+			entry := models.Resolve(state.FS, state.CWD, f)
+			if entry == nil {
+				parts = append(parts, fmt.Sprintf("head: cannot open '%s' for reading: No such file or directory", f))
+				continue
+			}
+			parts = append(parts, entry.Content)
+		}
+		input = strings.Join(parts, "\n")
+	} else {
+		input = state.StdinPipe
+	}
+
+	if input == "" {
+		return ""
+	}
+
+	lines := strings.Split(strings.TrimRight(input, "\n"), "\n")
+	if n > len(lines) {
+		n = len(lines)
+	}
+	return strings.Join(lines[:n], "\n")
+}
+
+func cmdTail(args []string, state *ShellState) string {
+	n := 10
+	var files []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "-n" && i+1 < len(args) {
+			fmt.Sscanf(args[i+1], "%d", &n)
+			i++
+		} else if strings.HasPrefix(args[i], "-") && !strings.HasPrefix(args[i], "--") {
+			fmt.Sscanf(args[i][1:], "%d", &n)
+		} else if !strings.HasPrefix(args[i], "-") {
+			files = append(files, args[i])
+		}
+	}
+	if n < 0 {
+		n = 0
+	}
+
+	var input string
+	if len(files) > 0 {
+		var parts []string
+		for _, f := range files {
+			entry := models.Resolve(state.FS, state.CWD, f)
+			if entry == nil {
+				parts = append(parts, fmt.Sprintf("tail: cannot open '%s' for reading: No such file or directory", f))
+				continue
+			}
+			parts = append(parts, entry.Content)
+		}
+		input = strings.Join(parts, "\n")
+	} else {
+		input = state.StdinPipe
+	}
+
+	if input == "" {
+		return ""
+	}
+
+	lines := strings.Split(strings.TrimRight(input, "\n"), "\n")
+	if n > len(lines) {
+		n = len(lines)
+	}
+	return strings.Join(lines[len(lines)-n:], "\n")
+}
+
+func cmdWc(args []string, state *ShellState) string {
+	linesOnly := false
+	wordsOnly := false
+	bytesOnly := false
+	var files []string
+
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			for _, ch := range a[1:] {
+				switch ch {
+				case 'l':
+					linesOnly = true
+				case 'w':
+					wordsOnly = true
+				case 'c':
+					bytesOnly = true
+				}
+			}
+		} else {
+			files = append(files, a)
+		}
+	}
+
+	var input string
+	if len(files) > 0 {
+		var parts []string
+		for _, f := range files {
+			entry := models.Resolve(state.FS, state.CWD, f)
+			if entry == nil {
+				parts = append(parts, fmt.Sprintf("wc: %s: No such file or directory", f))
+				continue
+			}
+			if entry.IsDir {
+				parts = append(parts, fmt.Sprintf("wc: %s: Is a directory", f))
+				continue
+			}
+			parts = append(parts, entry.Content)
+		}
+		input = strings.Join(parts, "\n")
+	} else {
+		input = state.StdinPipe
+	}
+
+	if input == "" {
+		if linesOnly {
+			return "0"
+		}
+		return "      0       0       0"
+	}
+
+	lineCount := strings.Count(input, "\n")
+	// If the input doesn't end with a newline, there's still one line.
+	if len(input) > 0 && !strings.HasSuffix(input, "\n") {
+		lineCount++
+	}
+	wordCount := len(strings.Fields(input))
+	byteCount := len(input)
+
+	if linesOnly {
+		return fmt.Sprintf("%d", lineCount)
+	}
+	if wordsOnly {
+		return fmt.Sprintf("%d", wordCount)
+	}
+	if bytesOnly {
+		return fmt.Sprintf("%d", byteCount)
+	}
+	return fmt.Sprintf("%7d %7d %7d", lineCount, wordCount, byteCount)
+}
+
+func cmdSort(args []string, state *ShellState) string {
+	reverse := false
+	unique := false
+	var files []string
+
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			for _, ch := range a[1:] {
+				switch ch {
+				case 'r':
+					reverse = true
+				case 'u':
+					unique = true
+				}
+			}
+		} else {
+			files = append(files, a)
+		}
+	}
+
+	var input string
+	if len(files) > 0 {
+		var parts []string
+		for _, f := range files {
+			entry := models.Resolve(state.FS, state.CWD, f)
+			if entry == nil {
+				parts = append(parts, fmt.Sprintf("sort: cannot read: %s: No such file or directory", f))
+				continue
+			}
+			parts = append(parts, entry.Content)
+		}
+		input = strings.Join(parts, "\n")
+	} else {
+		input = state.StdinPipe
+	}
+
+	if input == "" {
+		return ""
+	}
+
+	lines := strings.Split(strings.TrimRight(input, "\n"), "\n")
+	sort.Strings(lines)
+	if reverse {
+		for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
+			lines[i], lines[j] = lines[j], lines[i]
+		}
+	}
+	if unique {
+		deduped := lines[:0]
+		seen := ""
+		for _, l := range lines {
+			if l != seen || len(deduped) == 0 {
+				deduped = append(deduped, l)
+				seen = l
+			}
+		}
+		lines = deduped
+	}
+	return strings.Join(lines, "\n")
+}
+
+func cmdUniq(args []string, state *ShellState) string {
+	countPrefix := false
+	var files []string
+
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			for _, ch := range a[1:] {
+				if ch == 'c' {
+					countPrefix = true
+				}
+			}
+		} else {
+			files = append(files, a)
+		}
+	}
+
+	var input string
+	if len(files) > 0 {
+		var parts []string
+		for _, f := range files {
+			entry := models.Resolve(state.FS, state.CWD, f)
+			if entry == nil {
+				parts = append(parts, fmt.Sprintf("uniq: %s: No such file or directory", f))
+				continue
+			}
+			parts = append(parts, entry.Content)
+		}
+		input = strings.Join(parts, "\n")
+	} else {
+		input = state.StdinPipe
+	}
+
+	if input == "" {
+		return ""
+	}
+
+	lines := strings.Split(strings.TrimRight(input, "\n"), "\n")
+	var result []string
+	var prev string
+	count := 0
+	for i, l := range lines {
+		if i == 0 || l != prev {
+			if i > 0 && countPrefix {
+				result = append(result, fmt.Sprintf("%7d %s", count, prev))
+			} else if i > 0 {
+				result = append(result, prev)
+			}
+			prev = l
+			count = 1
+		} else {
+			count++
+		}
+	}
+	// Flush the last group.
+	if countPrefix {
+		result = append(result, fmt.Sprintf("%7d %s", count, prev))
+	} else {
+		result = append(result, prev)
+	}
+	return strings.Join(result, "\n")
 }

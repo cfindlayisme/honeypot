@@ -168,6 +168,13 @@ func FormatLS(entry *FSEntry, showAll, longFmt bool) string {
 	return strings.Join(lines, "\n")
 }
 
+// FormatLSOneLine formats a directory listing with one entry per line,
+// matching the behaviour of ls when stdout is not a terminal (e.g. piped).
+func FormatLSOneLine(entry *FSEntry, showAll bool) string {
+	names := sortedChildren(entry, showAll)
+	return strings.Join(names, "\n")
+}
+
 func sortedChildren(entry *FSEntry, showAll bool) []string {
 	var names []string
 	for n := range entry.Children {

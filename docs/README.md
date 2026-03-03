@@ -73,8 +73,8 @@ If `config.ini` is not present, defaults are used (SSH on `:2222`, SMTP on `:252
 - **ProcessTable**: Thread-safe fake process table tracking system daemons and user commands, with a per-session 128KB memory budget
 - **ServeShell()**: PTY byte-by-byte input loop (handles Enter, Backspace, Ctrl-C/D/U) with 10-minute idle timeout and 64KB line buffer limit
 - **HandleSession()**: SSH request dispatcher (pty-req, shell, exec) with clean teardown
-- **Execute()**: Command parser and handler dispatch (enforces a 64KB max command length)
-- **Command handlers**: `ls`, `cat`, `cd`, `pwd`, `echo`, `uname`, `ps`, `free`, `df`, `env`, `ip`, `ifconfig`, `lscpu`, `lsblk`, `wget`, `curl`, `history`, `date`, `w`, and more
+- **Execute()**: Command parser and handler dispatch with pipe (`|`) support (up to 12 stages, enforces a 64KB max command length)
+- **Command handlers**: `ls`, `cat`, `cd`, `pwd`, `echo`, `uname`, `ps`, `free`, `df`, `env`, `ip`, `ifconfig`, `lscpu`, `lsblk`, `wget`, `curl`, `history`, `date`, `w`, `grep`, `head`, `tail`, `wc`, `sort`, `uniq`, and more
 
 ### `networking`
 - **Server**: SSH server setup with host key and auth config
@@ -127,6 +127,7 @@ Each SSH session channel runs in its own goroutine with:
 - **Clean teardown**: On disconnect (normal exit, Ctrl-D, idle timeout, or network error), the shell process is removed from the process table, a `<disconnected>` event is logged, and the channel is closed
 - **Idle timeout**: Sessions are automatically disconnected after 10 minutes of inactivity
 - **Input limits**: Line buffer capped at 64KB (prevents memory exhaustion from data without newlines) and command length capped at 64KB
+- **Pipeline limit**: Pipe chains are limited to 12 stages to prevent resource abuse
 
 ## Fake Filesystem
 
@@ -294,5 +295,8 @@ Each document includes reverse DNS lookup results, the password used for authent
 | `mkdir`, `rm`, etc. | Returns "Read-only file system" |
 | `wget`, `curl` | Fake DNS resolution failure |
 | `whereis`, `which`, `type` | Searches bin dirs for command locations dynamically |
+| `grep`, `head`, `tail` | Filter/slice output (work standalone or with pipes) |
+| `wc`, `sort`, `uniq` | Count, sort, deduplicate lines (work standalone or with pipes) |
 | `exit`, `logout` | Closes session |
 | `/usr/bin/<cmd>`, `./cmd` | Path-based command invocation |
+| `cmd1 \| cmd2 \| cmd3` | Pipe support — up to 12 stages, any command can participate |

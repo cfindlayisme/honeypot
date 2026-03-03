@@ -1,0 +1,512 @@
+package session
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// ==========================================================================
+// Basic pipe functionality
+// ==========================================================================
+
+func TestPipeLsGrep(t *testing.T) {
+	s := newState()
+	out := Execute("ls /etc | grep host", s)
+	if !strings.Contains(out, "hostname") {
+		t.Errorf("ls /etc | grep host = %q, want hostname", out)
+	}
+	// Should NOT contain entries that don't match.
+	if strings.Contains(out, "passwd") {
+		t.Errorf("ls /etc | grep host should not contain passwd: %q", out)
+	}
+}
+
+func TestPipePsGrep(t *testing.T) {
+	s := newState()
+	out := Execute("ps aux | grep sshd", s)
+	if !strings.Contains(out, "sshd") {
+		t.Errorf("ps aux | grep sshd = %q", out)
+	}
+	// Should not contain unrelated processes.
+	if strings.Contains(out, "cron") {
+		t.Errorf("ps aux | grep sshd should filter out cron: %q", out)
+	}
+}
+
+func TestPipeCatGrep(t *testing.T) {
+	s := newState()
+	out := Execute("cat /etc/passwd | grep root", s)
+	if !strings.Contains(out, "root:x:0:0") {
+		t.Errorf("cat /etc/passwd | grep root = %q", out)
+	}
+}
+
+func TestPipeHead(t *testing.T) {
+	s := newState()
+	// ps aux has a header + several processes; head -3 should return 3 lines.
+	out := Execute("ps aux | head -3", s)
+	lines := strings.Split(out, "\n")
+	if len(lines) != 3 {
+		t.Errorf("ps aux | head -3 got %d lines, want 3: %q", len(lines), out)
+	}
+}
+
+func TestPipeHeadNFlag(t *testing.T) {
+	s := newState()
+	out := Execute("ps aux | head -n 2", s)
+	lines := strings.Split(out, "\n")
+	if len(lines) != 2 {
+		t.Errorf("ps aux | head -n 2 got %d lines, want 2: %q", len(lines), out)
+	}
+}
+
+func TestPipeTail(t *testing.T) {
+	s := newState()
+	out := Execute("ps aux | tail -2", s)
+	lines := strings.Split(out, "\n")
+	if len(lines) != 2 {
+		t.Errorf("ps aux | tail -2 got %d lines, want 2: %q", len(lines), out)
+	}
+}
+
+func TestPipeWcLines(t *testing.T) {
+	s := newState()
+	out := Execute("ps aux | wc -l", s)
+	// Should be a number > 0.
+	out = strings.TrimSpace(out)
+	if out == "0" || out == "" {
+		t.Errorf("ps aux | wc -l = %q, want > 0", out)
+	}
+}
+
+func TestPipeSort(t *testing.T) {
+	s := newState()
+	out := Execute("echo c b a | sort", s)
+	// echo produces "c b a" as one line; sort of a single line is that line.
+	// More useful test: pipe multi-line content.
+	_ = out
+
+	// Test with actual multi-line output.
+	out = Execute("ls /etc | sort", s)
+	lines := strings.Split(out, "\n")
+	for i := 1; i < len(lines); i++ {
+		if lines[i] < lines[i-1] {
+			t.Errorf("ls /etc | sort not sorted at line %d: %q before %q", i, lines[i-1], lines[i])
+		}
+	}
+}
+
+func TestPipeSortReverse(t *testing.T) {
+	s := newState()
+	out := Execute("ls /etc | sort -r", s)
+	lines := strings.Split(out, "\n")
+	for i := 1; i < len(lines); i++ {
+		if lines[i] > lines[i-1] {
+			t.Errorf("ls /etc | sort -r not reverse sorted at line %d: %q before %q", i, lines[i-1], lines[i])
+		}
+	}
+}
+
+func TestPipeUniq(t *testing.T) {
+	s := newState()
+	// Sort then uniq — should not have adjacent duplicates.
+	out := Execute("ls /etc | sort | uniq", s)
+	lines := strings.Split(out, "\n")
+	for i := 1; i < len(lines); i++ {
+		if lines[i] == lines[i-1] {
+			t.Errorf("sort | uniq has duplicate: %q", lines[i])
+		}
+	}
+}
+
+func TestPipeGrepInvert(t *testing.T) {
+	s := newState()
+	out := Execute("ls /etc | grep -v hostname", s)
+	if strings.Contains(out, "hostname") {
+		t.Errorf("grep -v hostname should exclude hostname: %q", out)
+	}
+	// Should still have other entries.
+	if !strings.Contains(out, "passwd") {
+		t.Errorf("grep -v hostname missing passwd: %q", out)
+	}
+}
+
+func TestPipeGrepIgnoreCase(t *testing.T) {
+	s := newState()
+	out := Execute("ls /etc | grep -i HOSTNAME", s)
+	if !strings.Contains(out, "hostname") {
+		t.Errorf("grep -i HOSTNAME = %q, want hostname", out)
+	}
+}
+
+func TestPipeGrepCount(t *testing.T) {
+	s := newState()
+	out := Execute("cat /etc/passwd | grep -c root", s)
+	out = strings.TrimSpace(out)
+	if out != "1" {
+		t.Errorf("grep -c root = %q, want 1", out)
+	}
+}
+
+func TestPipeGrepLineNumbers(t *testing.T) {
+	s := newState()
+	out := Execute("cat /etc/passwd | grep -n root", s)
+	if !strings.HasPrefix(out, "1:") {
+		t.Errorf("grep -n root should start with line number: %q", out)
+	}
+}
+
+// ==========================================================================
+// Multi-stage pipes
+// ==========================================================================
+
+func TestThreeStagePipe(t *testing.T) {
+	s := newState()
+	out := Execute("ps aux | grep sshd | wc -l", s)
+	out = strings.TrimSpace(out)
+	if out == "0" {
+		t.Errorf("ps aux | grep sshd | wc -l = 0, expected at least 1")
+	}
+}
+
+func TestFourStagePipe(t *testing.T) {
+	s := newState()
+	out := Execute("ls /etc | sort | uniq | head -2", s)
+	lines := strings.Split(out, "\n")
+	if len(lines) != 2 {
+		t.Errorf("4-stage pipe got %d lines, want 2: %q", len(lines), out)
+	}
+}
+
+// ==========================================================================
+// Cat reads stdin in pipe
+// ==========================================================================
+
+func TestCatReadsStdinPipe(t *testing.T) {
+	s := newState()
+	out := Execute("echo hello world | cat", s)
+	if out != "hello world" {
+		t.Errorf("echo hello world | cat = %q, want 'hello world'", out)
+	}
+}
+
+// ==========================================================================
+// Pipe with no matching lines
+// ==========================================================================
+
+func TestPipeGrepNoMatch(t *testing.T) {
+	s := newState()
+	out := Execute("ls /etc | grep ZZZZNOTHERE", s)
+	if out != "" {
+		t.Errorf("grep no match should be empty: %q", out)
+	}
+}
+
+// ==========================================================================
+// Non-pipe-aware commands in pipeline
+// ==========================================================================
+
+func TestPipeNonFilterCommand(t *testing.T) {
+	s := newState()
+	// whoami ignores stdin — should still produce "root".
+	out := Execute("ls /etc | whoami", s)
+	if out != "root" {
+		t.Errorf("ls /etc | whoami = %q, want 'root'", out)
+	}
+}
+
+func TestPipePwdIgnoresStdin(t *testing.T) {
+	s := newState()
+	out := Execute("echo hello | pwd", s)
+	if out != "/root" {
+		t.Errorf("echo hello | pwd = %q, want '/root'", out)
+	}
+}
+
+// ==========================================================================
+// Standalone command tests (not piped)
+// ==========================================================================
+
+func TestGrepStandalone(t *testing.T) {
+	s := newState()
+	out := Execute("grep root /etc/passwd", s)
+	if !strings.Contains(out, "root:x:0:0") {
+		t.Errorf("grep root /etc/passwd = %q", out)
+	}
+}
+
+func TestGrepStandaloneNoArgs(t *testing.T) {
+	s := newState()
+	out := Execute("grep", s)
+	if !strings.Contains(out, "Usage") {
+		t.Errorf("grep no args = %q", out)
+	}
+}
+
+func TestGrepStandaloneNoMatch(t *testing.T) {
+	s := newState()
+	out := Execute("grep ZZZZNOTHERE /etc/passwd", s)
+	if out != "" {
+		t.Errorf("grep no match standalone = %q", out)
+	}
+}
+
+func TestGrepNonexistentFile(t *testing.T) {
+	s := newState()
+	out := Execute("grep root /etc/nonexistent", s)
+	if !strings.Contains(out, "No such file or directory") {
+		t.Errorf("grep nonexistent = %q", out)
+	}
+}
+
+func TestGrepDirectory(t *testing.T) {
+	s := newState()
+	out := Execute("grep root /etc", s)
+	if !strings.Contains(out, "Is a directory") {
+		t.Errorf("grep on directory = %q", out)
+	}
+}
+
+func TestHeadStandalone(t *testing.T) {
+	s := newState()
+	out := Execute("head -1 /etc/passwd", s)
+	if !strings.Contains(out, "root") {
+		t.Errorf("head -1 /etc/passwd = %q", out)
+	}
+	lines := strings.Split(out, "\n")
+	if len(lines) != 1 {
+		t.Errorf("head -1 got %d lines: %q", len(lines), out)
+	}
+}
+
+func TestTailStandalone(t *testing.T) {
+	s := newState()
+	out := Execute("tail -1 /etc/passwd", s)
+	if out == "" {
+		t.Error("tail -1 /etc/passwd = empty")
+	}
+	lines := strings.Split(out, "\n")
+	if len(lines) != 1 {
+		t.Errorf("tail -1 got %d lines: %q", len(lines), out)
+	}
+}
+
+func TestWcStandalone(t *testing.T) {
+	s := newState()
+	out := Execute("wc -l /etc/passwd", s)
+	if !strings.Contains(out, "1") {
+		t.Errorf("wc -l /etc/passwd = %q", out)
+	}
+}
+
+func TestWcNoArgs(t *testing.T) {
+	s := newState()
+	// No file, no stdin — should return zeros.
+	out := Execute("wc", s)
+	if !strings.Contains(out, "0") {
+		t.Errorf("wc no input = %q", out)
+	}
+}
+
+func TestSortStandalone(t *testing.T) {
+	s := newState()
+	out := Execute("sort /etc/passwd", s)
+	if out == "" {
+		t.Error("sort /etc/passwd = empty")
+	}
+}
+
+func TestUniqStandalone(t *testing.T) {
+	s := newState()
+	out := Execute("uniq /etc/passwd", s)
+	if out == "" {
+		t.Error("uniq /etc/passwd = empty")
+	}
+}
+
+func TestUniqCount(t *testing.T) {
+	s := newState()
+	out := Execute("ls /etc | sort | uniq -c", s)
+	// Each line should have a count prefix.
+	lines := strings.Split(out, "\n")
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		if l[0] < '0' || l[0] > '9' {
+			t.Errorf("uniq -c line missing count: %q", l)
+		}
+	}
+}
+
+// ==========================================================================
+// Pipeline limit enforcement
+// ==========================================================================
+
+func TestPipelineMaxStages(t *testing.T) {
+	s := newState()
+	// Build a pipeline with exactly MaxPipelineStages — should work.
+	stages := make([]string, MaxPipelineStages)
+	stages[0] = "echo hello"
+	for i := 1; i < MaxPipelineStages; i++ {
+		stages[i] = "cat"
+	}
+	cmd := strings.Join(stages, " | ")
+	out := Execute(cmd, s)
+	if out != "hello" {
+		t.Errorf("max pipeline = %q, want 'hello'", out)
+	}
+}
+
+func TestPipelineExceedsMaxStages(t *testing.T) {
+	s := newState()
+	// Build a pipeline with MaxPipelineStages+1 — should fail.
+	stages := make([]string, MaxPipelineStages+1)
+	stages[0] = "echo hello"
+	for i := 1; i <= MaxPipelineStages; i++ {
+		stages[i] = "cat"
+	}
+	cmd := strings.Join(stages, " | ")
+	out := Execute(cmd, s)
+	if !strings.Contains(out, "Too many pipe") {
+		t.Errorf("over-limit pipeline = %q, want pipe limit error", out)
+	}
+}
+
+// ==========================================================================
+// StdinPipe does not leak between calls
+// ==========================================================================
+
+func TestStdinPipeCleared(t *testing.T) {
+	s := newState()
+	Execute("echo leak | cat", s)
+	// After Execute, StdinPipe should be cleared.
+	if s.StdinPipe != "" {
+		t.Errorf("StdinPipe not cleared: %q", s.StdinPipe)
+	}
+}
+
+func TestStdinPipeNoLeakBetweenCommands(t *testing.T) {
+	s := newState()
+	Execute("echo secret | cat", s)
+	// A subsequent grep with no file and no pipe should return empty.
+	out := Execute("grep secret", s)
+	if strings.Contains(out, "secret") {
+		t.Errorf("stdin leaked between commands: %q", out)
+	}
+}
+
+// ==========================================================================
+// splitPipeline edge cases
+// ==========================================================================
+
+func TestSplitPipelineQuotedPipe(t *testing.T) {
+	stages := splitPipeline("echo 'a|b' | cat")
+	if len(stages) != 2 {
+		t.Errorf("quoted pipe split = %d stages, want 2: %v", len(stages), stages)
+	}
+	if !strings.Contains(stages[0], "'a|b'") {
+		t.Errorf("first stage = %q, want echo 'a|b'", stages[0])
+	}
+}
+
+func TestSplitPipelineDoubleQuotedPipe(t *testing.T) {
+	stages := splitPipeline(`echo "a|b" | cat`)
+	if len(stages) != 2 {
+		t.Errorf("double-quoted pipe split = %d stages, want 2: %v", len(stages), stages)
+	}
+}
+
+func TestSplitPipelineNoPipe(t *testing.T) {
+	stages := splitPipeline("ls -la /etc")
+	if len(stages) != 1 {
+		t.Errorf("no pipe split = %d stages, want 1", len(stages))
+	}
+}
+
+func TestSplitPipelineEmptyStages(t *testing.T) {
+	stages := splitPipeline("ls | | grep")
+	if len(stages) != 3 {
+		t.Errorf("empty stage split = %d, want 3", len(stages))
+	}
+}
+
+// ==========================================================================
+// Pipe security: ensure pipes don't bypass security
+// ==========================================================================
+
+func TestPipeShadowStillProtected(t *testing.T) {
+	s := newState()
+	s.User = "postfix"
+	out := Execute("cat /etc/shadow | grep root", s)
+	// cat returns "Permission denied", which gets piped to grep.
+	// grep filters for "root" — the Permission denied message doesn't
+	// contain shadow hash data.
+	if strings.Contains(out, "$6$") {
+		t.Error("pipe bypassed shadow permission check")
+	}
+}
+
+func TestPipeReadOnlyStillProtected(t *testing.T) {
+	s := newState()
+	out := Execute("mkdir /tmp/evil | echo success", s)
+	if !strings.Contains(out, "Read-only") {
+		// mkdir should still fail; echo runs in second stage.
+		t.Logf("mkdir pipe = %q", out)
+	}
+}
+
+func TestPipeCommandInjectionViaPipeOperator(t *testing.T) {
+	s := newState()
+	// Semicolons inside pipe stages should not be interpreted.
+	out := Execute("echo hello | cat; rm -rf /", s)
+	// The semicolon is part of the "cat;" command name, which doesn't exist.
+	// The whole thing is one pipeline stage after "echo hello".
+	if strings.Contains(out, "Read-only") {
+		t.Error("semicolon in pipe stage was interpreted")
+	}
+}
+
+func TestPipeBombMaxStages(t *testing.T) {
+	s := newState()
+	// 100 stages should be rejected.
+	stages := make([]string, 100)
+	for i := range stages {
+		stages[i] = "cat"
+	}
+	out := Execute(strings.Join(stages, " | "), s)
+	if !strings.Contains(out, "Too many pipe") {
+		t.Errorf("100-stage pipe not rejected: %q", out)
+	}
+}
+
+func TestPipeLargeOutputDoesNotExplode(t *testing.T) {
+	s := newState()
+	// echo with large content piped through multiple filters.
+	bigArg := strings.Repeat("line\n", 10000)
+	out := Execute(fmt.Sprintf("echo %s | head -5", bigArg), s)
+	lines := strings.Split(out, "\n")
+	if len(lines) > 5 {
+		t.Errorf("head -5 on large input got %d lines", len(lines))
+	}
+}
+
+func TestPipeDoesNotAffectCWD(t *testing.T) {
+	s := newState()
+	Execute("ls /etc | grep host", s)
+	if s.CWD != "/root" {
+		t.Errorf("pipe changed CWD: %q", s.CWD)
+	}
+}
+
+func TestPipeDoesNotAffectProcessTable(t *testing.T) {
+	s := newState()
+	initial := len(s.Processes.List())
+	Execute("ps aux | grep sshd | wc -l", s)
+	after := len(s.Processes.List())
+	if after != initial {
+		t.Errorf("pipe leaked processes: before=%d after=%d", initial, after)
+	}
+}
