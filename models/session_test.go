@@ -59,7 +59,7 @@ func TestNewSSHSessionEmptyRDNS(t *testing.T) {
 func TestAddCommand(t *testing.T) {
 	s := NewSSHSession("1.2.3.4", "", "root", "root", "test-id")
 	before := time.Now().UTC()
-	s.AddCommand("ls -la")
+	s.AddCommand("ls -la", "file1\nfile2", 5)
 	after := time.Now().UTC()
 
 	if len(s.Commands) != 1 {
@@ -68,6 +68,12 @@ func TestAddCommand(t *testing.T) {
 	cmd := s.Commands[0]
 	if cmd.Command != "ls -la" {
 		t.Errorf("Command = %q", cmd.Command)
+	}
+	if cmd.Output != "file1\nfile2" {
+		t.Errorf("Output = %q", cmd.Output)
+	}
+	if cmd.DurationMs != 5 {
+		t.Errorf("DurationMs = %d", cmd.DurationMs)
 	}
 	if cmd.Timestamp.Before(before) || cmd.Timestamp.After(after) {
 		t.Errorf("Timestamp out of range: %v", cmd.Timestamp)
@@ -78,7 +84,7 @@ func TestAddCommandMultiple(t *testing.T) {
 	s := NewSSHSession("1.2.3.4", "", "root", "root", "test-id")
 	cmds := []string{"whoami", "id", "uname -a", "cat /etc/passwd"}
 	for _, c := range cmds {
-		s.AddCommand(c)
+		s.AddCommand(c, "output", 1)
 	}
 	if len(s.Commands) != len(cmds) {
 		t.Fatalf("expected %d commands, got %d", len(cmds), len(s.Commands))
@@ -93,7 +99,7 @@ func TestAddCommandMultiple(t *testing.T) {
 func TestAddCommandMaxLimit(t *testing.T) {
 	s := NewSSHSession("1.2.3.4", "", "root", "root", "test-id")
 	for i := 0; i < MaxSessionCommands+100; i++ {
-		s.AddCommand("cmd")
+		s.AddCommand("cmd", "", 0)
 	}
 	if len(s.Commands) != MaxSessionCommands {
 		t.Errorf("expected %d commands, got %d", MaxSessionCommands, len(s.Commands))
@@ -108,7 +114,7 @@ func TestAddCommandConcurrent(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 50; j++ {
-				s.AddCommand("ls")
+				s.AddCommand("ls", "output", 1)
 			}
 		}()
 	}
@@ -143,8 +149,8 @@ func TestFinalize(t *testing.T) {
 
 func TestSSHSessionJSON(t *testing.T) {
 	s := NewSSHSession("1.2.3.4", "host.example.com", "root", "toor", "uuid-1234")
-	s.AddCommand("ls")
-	s.AddCommand("cat /etc/passwd")
+	s.AddCommand("ls", "file1\nfile2", 2)
+	s.AddCommand("cat /etc/passwd", "root:x:0:0:root:/root:/bin/bash", 1)
 	s.Finalize()
 
 	data, err := json.Marshal(s)
@@ -191,6 +197,15 @@ func TestSSHSessionJSON(t *testing.T) {
 	if len(cmds) != 2 {
 		t.Errorf("expected 2 commands, got %d", len(cmds))
 	}
+
+	// Verify output and duration_ms are present in command entries.
+	cmd0, _ := cmds[0].(map[string]interface{})
+	if cmd0["output"] != "file1\nfile2" {
+		t.Errorf("command[0] output = %v", cmd0["output"])
+	}
+	if cmd0["duration_ms"] != float64(2) {
+		t.Errorf("command[0] duration_ms = %v", cmd0["duration_ms"])
+	}
 }
 
 // ==========================================================================
@@ -215,7 +230,7 @@ func TestSSHSessionMaliciousCommandJSON(t *testing.T) {
 	}
 
 	for _, cmd := range malicious {
-		s.AddCommand(cmd)
+		s.AddCommand(cmd, "some output", 1)
 	}
 
 	// Must serialize without error — json.Encoder must handle all of these.
@@ -248,7 +263,7 @@ func TestSSHSessionMaliciousIPAndUser(t *testing.T) {
 
 	for _, v := range maliciousValues {
 		s := NewSSHSession(v, v, v, v, "test-id")
-		s.AddCommand("ls")
+		s.AddCommand("ls", "output", 1)
 		s.Finalize()
 
 		data, err := json.Marshal(s)
@@ -276,8 +291,8 @@ func TestSessionLoggerWritesJSON(t *testing.T) {
 	}
 
 	s := NewSSHSession("10.0.0.1", "host.local.", "root", "password123", "session-abc")
-	s.AddCommand("whoami")
-	s.AddCommand("cat /etc/passwd")
+	s.AddCommand("whoami", "root", 0)
+	s.AddCommand("cat /etc/passwd", "root:x:0:0:root:/root:/bin/bash", 1)
 	s.Finalize()
 
 	if err := logger.LogSession(s); err != nil {
@@ -317,7 +332,7 @@ func TestSessionLoggerMultipleSessions(t *testing.T) {
 
 	for i := 0; i < 5; i++ {
 		s := NewSSHSession("10.0.0.1", "", "root", "root", "session")
-		s.AddCommand("ls")
+		s.AddCommand("ls", "file1", 0)
 		s.Finalize()
 		if err := logger.LogSession(s); err != nil {
 			t.Fatal(err)
@@ -359,7 +374,7 @@ func TestSessionLoggerConcurrentWrites(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			s := NewSSHSession("10.0.0.1", "", "root", "root", "session")
-			s.AddCommand("ls")
+			s.AddCommand("ls", "file1", 0)
 			s.Finalize()
 			logger.LogSession(s)
 		}()
@@ -375,6 +390,93 @@ func TestSessionLoggerConcurrentWrites(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	if len(lines) != 50 {
 		t.Errorf("expected 50 lines, got %d", len(lines))
+	}
+}
+
+// ==========================================================================
+// Output and duration fields
+// ==========================================================================
+
+func TestAddCommandEmptyOutputOmitted(t *testing.T) {
+	s := NewSSHSession("1.2.3.4", "", "root", "root", "test-id")
+	s.AddCommand("cd /tmp", "", 0)
+
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty output should be omitted from JSON (omitempty).
+	if strings.Contains(string(data), `"output"`) {
+		t.Errorf("empty output should be omitted from JSON: %s", data)
+	}
+}
+
+func TestAddCommandOutputTruncation(t *testing.T) {
+	s := NewSSHSession("1.2.3.4", "", "root", "root", "test-id")
+	longOutput := strings.Repeat("A", MaxCommandOutputBytes+1000)
+	s.AddCommand("cat bigfile", longOutput, 5)
+
+	if len(s.Commands) != 1 {
+		t.Fatalf("expected 1 command, got %d", len(s.Commands))
+	}
+	if len(s.Commands[0].Output) != MaxCommandOutputBytes {
+		t.Errorf("output length = %d, want %d", len(s.Commands[0].Output), MaxCommandOutputBytes)
+	}
+}
+
+func TestAddCommandDurationRecorded(t *testing.T) {
+	s := NewSSHSession("1.2.3.4", "", "root", "root", "test-id")
+	s.AddCommand("sleep 1", "", 1042)
+
+	if s.Commands[0].DurationMs != 1042 {
+		t.Errorf("DurationMs = %d, want 1042", s.Commands[0].DurationMs)
+	}
+}
+
+// ==========================================================================
+// Security: malicious data in command output
+// ==========================================================================
+
+func TestSSHSessionMaliciousOutputJSON(t *testing.T) {
+	s := NewSSHSession("1.2.3.4", "", "root", "root", "test-id")
+
+	maliciousOutputs := []string{
+		`"; DROP TABLE sessions; --`,
+		`<script>alert('xss')</script>`,
+		"output\x00with\x00nulls",
+		"output\nwith\nnewlines\nand\ttabs",
+		`{"injected": true}`,
+		strings.Repeat("B", MaxCommandOutputBytes+500),
+		"\x1b[2J\x1b[Hfakelogin",
+	}
+
+	for i, out := range maliciousOutputs {
+		s.AddCommand("cmd", out, int64(i))
+	}
+
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatalf("JSON marshal failed: %v", err)
+	}
+
+	var parsed map[string]interface{}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("JSON unmarshal failed: %v", err)
+	}
+
+	cmds, _ := parsed["commands"].([]interface{})
+	if len(cmds) != len(maliciousOutputs) {
+		t.Errorf("expected %d commands, got %d", len(maliciousOutputs), len(cmds))
+	}
+
+	// Verify oversized output was truncated.
+	for _, c := range cmds {
+		cmd, _ := c.(map[string]interface{})
+		out, _ := cmd["output"].(string)
+		if len(out) > MaxCommandOutputBytes {
+			t.Errorf("output not truncated: len=%d", len(out))
+		}
 	}
 }
 

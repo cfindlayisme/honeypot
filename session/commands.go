@@ -26,7 +26,8 @@ type ShellState struct {
 }
 
 // SendLog sends a log entry through the session's log channel.
-// Non-event commands are also recorded in the SSHSession document.
+// This is used for real-time per-command logging. Use RecordCommand
+// to also store the command output and duration in the session document.
 func (s *ShellState) SendLog(command string) {
 	if s.LogCh == nil {
 		return
@@ -38,9 +39,13 @@ func (s *ShellState) SendLog(command string) {
 		Username:  s.User,
 		Command:   command,
 	}
-	// Record user commands (not lifecycle events) in the session document.
+}
+
+// RecordCommand records a command, its output, and execution duration in
+// the session document. Lifecycle events (prefixed with "<") are skipped.
+func (s *ShellState) RecordCommand(command, output string, durationMs int64) {
 	if s.SSHSession != nil && !strings.HasPrefix(command, "<") {
-		s.SSHSession.AddCommand(command)
+		s.SSHSession.AddCommand(command, output, durationMs)
 	}
 }
 

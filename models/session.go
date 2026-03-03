@@ -9,16 +9,24 @@ import (
 // This prevents unbounded memory growth from long-running or automated sessions.
 const MaxSessionCommands = 10000
 
+// MaxCommandOutputBytes is the maximum number of bytes stored for a single
+// command's output. Longer output is truncated to prevent memory exhaustion
+// from commands that produce large responses (e.g. cat on big files).
+const MaxCommandOutputBytes = 16 * 1024
+
 // SessionTimestamp holds the start and end times of an SSH session.
 type SessionTimestamp struct {
 	SessionStart time.Time `json:"session_start"`
 	SessionEnd   time.Time `json:"session_end,omitempty"`
 }
 
-// SessionCommand records a single command with its timestamp.
+// SessionCommand records a single command with its timestamp, output, and
+// execution duration.
 type SessionCommand struct {
-	Timestamp time.Time `json:"timestamp"`
-	Command   string    `json:"command"`
+	Timestamp  time.Time `json:"timestamp"`
+	Command    string    `json:"command"`
+	Output     string    `json:"output,omitempty"`
+	DurationMs int64     `json:"duration_ms"`
 }
 
 // SSHSession accumulates data over the lifetime of an SSH connection
@@ -50,16 +58,22 @@ func NewSSHSession(ip, rdns, user, password, sessionID string) *SSHSession {
 }
 
 // AddCommand appends a command to the session log. Commands beyond
-// MaxSessionCommands are silently dropped.
-func (s *SSHSession) AddCommand(command string) {
+// MaxSessionCommands are silently dropped. The output is truncated to
+// MaxCommandOutputBytes to prevent unbounded memory growth.
+func (s *SSHSession) AddCommand(command, output string, durationMs int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.Commands) >= MaxSessionCommands {
 		return
 	}
+	if len(output) > MaxCommandOutputBytes {
+		output = output[:MaxCommandOutputBytes]
+	}
 	s.Commands = append(s.Commands, SessionCommand{
-		Timestamp: time.Now().UTC(),
-		Command:   command,
+		Timestamp:  time.Now().UTC(),
+		Command:    command,
+		Output:     output,
+		DurationMs: durationMs,
 	})
 }
 

@@ -49,7 +49,10 @@ func HandleSession(channel ssh.Channel, requests <-chan *ssh.Request, state *She
 			if len(req.Payload) > 4 {
 				cmd := string(req.Payload[4:])
 				state.SendLog(cmd)
+				start := time.Now()
 				response := Execute(cmd, state)
+				durationMs := time.Since(start).Milliseconds()
+				state.RecordCommand(cmd, response, durationMs)
 				if response != "" {
 					io.WriteString(channel, response+"\n")
 				}
@@ -153,7 +156,10 @@ func ServeShell(channel ssh.Channel, state *ShellState) {
 					return
 				}
 
+				start := time.Now()
 				response := Execute(line, state)
+				durationMs := time.Since(start).Milliseconds()
+				state.RecordCommand(line, response, durationMs)
 				if response != "" {
 					response = strings.ReplaceAll(response, "\n", "\r\n")
 					io.WriteString(channel, response+"\r\n")

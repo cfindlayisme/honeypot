@@ -269,13 +269,15 @@ In addition to per-command logs, completed SSH sessions are written as full JSON
     "session_end": "2026-03-01T00:05:00Z"
   },
   "commands": [
-    {"timestamp": "2026-03-01T00:00:01Z", "command": "ls"},
-    {"timestamp": "2026-03-01T00:00:02Z", "command": "cat /etc/passwd"}
+    {"timestamp": "2026-03-01T00:00:01Z", "command": "ls", "output": "file1\nfile2\nfile3", "duration_ms": 0},
+    {"timestamp": "2026-03-01T00:00:02Z", "command": "cat /etc/passwd", "output": "root:x:0:0:root:/root:/bin/bash\n...", "duration_ms": 1}
   ]
 }
 ```
 
-Each document includes reverse DNS lookup results, the password used for authentication, and a capped list of commands (max 10,000 per session).
+Each document includes reverse DNS lookup results, the password used for authentication, and a capped list of commands (max 10,000 per session). Each command entry includes:
+- `output`: The command's response text (omitted if empty, truncated to 16KB)
+- `duration_ms`: Execution time in milliseconds
 
 ## Supported SSH Commands
 
