@@ -289,6 +289,151 @@ func TestStaticCommands(t *testing.T) {
 	}
 }
 
+// --- Uname Multi-flag Tests ---
+
+func TestUnameMultipleFlags(t *testing.T) {
+	s := newState()
+
+	// Multiple separate flags — the real attacker pattern.
+	out := Execute("uname -s -v -n -r -m", s)
+	// Real uname outputs fields in fixed order: s, n, r, v, m.
+	if !strings.Contains(out, "Linux") {
+		t.Errorf("uname -s -v -n -r -m missing Linux: %q", out)
+	}
+	if !strings.Contains(out, "mx1") {
+		t.Errorf("uname -s -v -n -r -m missing hostname: %q", out)
+	}
+	if !strings.Contains(out, "6.1.0-26-amd64") {
+		t.Errorf("uname -s -v -n -r -m missing release: %q", out)
+	}
+	if !strings.Contains(out, "x86_64") {
+		t.Errorf("uname -s -v -n -r -m missing machine: %q", out)
+	}
+
+	// Verify field order matches real uname: s n r v m.
+	fields := strings.Fields(out)
+	if len(fields) < 5 {
+		t.Fatalf("uname -s -v -n -r -m too few fields: %q", out)
+	}
+	if fields[0] != "Linux" {
+		t.Errorf("field 0 = %q, want Linux", fields[0])
+	}
+	if fields[1] != "mx1" {
+		t.Errorf("field 1 = %q, want mx1", fields[1])
+	}
+	if fields[2] != "6.1.0-26-amd64" {
+		t.Errorf("field 2 = %q, want 6.1.0-26-amd64", fields[2])
+	}
+}
+
+func TestUnameCombinedFlags(t *testing.T) {
+	s := newState()
+	// Combined flags like -snrvm.
+	out := Execute("uname -snrvm", s)
+	if !strings.Contains(out, "Linux") || !strings.Contains(out, "mx1") ||
+		!strings.Contains(out, "6.1.0-26-amd64") || !strings.Contains(out, "x86_64") {
+		t.Errorf("uname -snrvm = %q", out)
+	}
+}
+
+func TestUnameAllEquivalence(t *testing.T) {
+	s := newState()
+	allOut := Execute("uname -a", s)
+	manualOut := Execute("uname -s -n -r -v -m -p -i -o", s)
+	if allOut != manualOut {
+		t.Errorf("uname -a = %q\nuname -snrvmpio = %q", allOut, manualOut)
+	}
+}
+
+func TestUnameSingleFlagO(t *testing.T) {
+	s := newState()
+	out := Execute("uname -o", s)
+	if out != "GNU/Linux" {
+		t.Errorf("uname -o = %q, want GNU/Linux", out)
+	}
+}
+
+func TestUnameFlagP(t *testing.T) {
+	s := newState()
+	out := Execute("uname -p", s)
+	if out != "unknown" {
+		t.Errorf("uname -p = %q, want unknown", out)
+	}
+}
+
+func TestUnameFlagI(t *testing.T) {
+	s := newState()
+	out := Execute("uname -i", s)
+	if out != "unknown" {
+		t.Errorf("uname -i = %q, want unknown", out)
+	}
+}
+
+func TestUnameUnknownFlag(t *testing.T) {
+	s := newState()
+	out := Execute("uname -z", s)
+	if !strings.Contains(out, "invalid option") {
+		t.Errorf("uname -z = %q, want invalid option error", out)
+	}
+}
+
+func TestUnameAllFieldOrder(t *testing.T) {
+	s := newState()
+	out := Execute("uname -a", s)
+	// Real Debian uname -a output order: Linux <host> <release> <version> <machine> unknown unknown GNU/Linux
+	fields := strings.Fields(out)
+	if len(fields) < 8 {
+		t.Fatalf("uname -a too few fields (%d): %q", len(fields), out)
+	}
+	if fields[0] != "Linux" {
+		t.Errorf("field[0] = %q, want Linux", fields[0])
+	}
+	if fields[1] != "mx1" {
+		t.Errorf("field[1] = %q, want mx1", fields[1])
+	}
+	if fields[2] != "6.1.0-26-amd64" {
+		t.Errorf("field[2] = %q, want 6.1.0-26-amd64", fields[2])
+	}
+	// fields[3..N-4] are the version string (has spaces)
+	if fields[len(fields)-3] != "unknown" {
+		t.Errorf("field[-3] = %q, want unknown (-p)", fields[len(fields)-3])
+	}
+	if fields[len(fields)-2] != "unknown" {
+		t.Errorf("field[-2] = %q, want unknown (-i)", fields[len(fields)-2])
+	}
+	if fields[len(fields)-1] != "GNU/Linux" {
+		t.Errorf("field[-1] = %q, want GNU/Linux", fields[len(fields)-1])
+	}
+}
+
+func TestUnameArbitraryFlagCombos(t *testing.T) {
+	s := newState()
+	tests := []struct {
+		cmd    string
+		expect string
+	}{
+		{"uname -s", "Linux"},
+		{"uname -n", "mx1"},
+		{"uname -r", "6.1.0-26-amd64"},
+		{"uname -m", "x86_64"},
+		{"uname -p", "unknown"},
+		{"uname -i", "unknown"},
+		{"uname -o", "GNU/Linux"},
+		{"uname -sr", "Linux 6.1.0-26-amd64"},
+		{"uname -mn", "mx1 x86_64"},
+		{"uname -r -s", "Linux 6.1.0-26-amd64"},
+		{"uname -pi", "unknown unknown"},
+		{"uname -om", "x86_64 GNU/Linux"},
+		{"uname -nmo", "mx1 x86_64 GNU/Linux"},
+	}
+	for _, tt := range tests {
+		out := Execute(tt.cmd, s)
+		if out != tt.expect {
+			t.Errorf("Execute(%q) = %q, want %q", tt.cmd, out, tt.expect)
+		}
+	}
+}
+
 // --- Read-only Commands ---
 
 func TestReadOnlyCommands(t *testing.T) {

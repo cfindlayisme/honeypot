@@ -333,25 +333,76 @@ func cmdUname(args []string, state *ShellState) string {
 	if len(args) == 0 {
 		return "Linux"
 	}
-	flag := args[0]
-	switch flag {
-	case "-a":
-		return fmt.Sprintf("Linux %s 6.1.0-26-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.112-1 (2024-09-30) x86_64 GNU/Linux", hostname)
-	case "-r":
-		return "6.1.0-26-amd64"
-	case "-m":
-		return "x86_64"
-	case "-n":
-		return hostname
-	case "-s":
-		return "Linux"
-	case "-v":
-		return "#1 SMP PREEMPT_DYNAMIC Debian 6.1.112-1 (2024-09-30)"
-	case "-o":
-		return "GNU/Linux"
-	default:
+
+	// Real uname outputs fields in a fixed order regardless of flag order.
+	// Collect which fields are requested, then output them in order.
+	// On Debian coreutils, the canonical order is: s n r v m p i o.
+	type unameFields struct {
+		s, n, r, v, m, p, i, o bool
+	}
+	var f unameFields
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		for _, ch := range arg[1:] {
+			switch ch {
+			case 'a':
+				f.s, f.n, f.r, f.v, f.m, f.p, f.i, f.o = true, true, true, true, true, true, true, true
+			case 's':
+				f.s = true
+			case 'n':
+				f.n = true
+			case 'r':
+				f.r = true
+			case 'v':
+				f.v = true
+			case 'm':
+				f.m = true
+			case 'p':
+				f.p = true
+			case 'i':
+				f.i = true
+			case 'o':
+				f.o = true
+			default:
+				return fmt.Sprintf("uname: invalid option -- '%c'\nTry 'uname --help' for more information.", ch)
+			}
+		}
+	}
+
+	// If no recognized flags were set, default to -s.
+	if !f.s && !f.n && !f.r && !f.v && !f.m && !f.p && !f.i && !f.o {
 		return "Linux"
 	}
+
+	var parts []string
+	if f.s {
+		parts = append(parts, "Linux")
+	}
+	if f.n {
+		parts = append(parts, hostname)
+	}
+	if f.r {
+		parts = append(parts, "6.1.0-26-amd64")
+	}
+	if f.v {
+		parts = append(parts, "#1 SMP PREEMPT_DYNAMIC Debian 6.1.112-1 (2024-09-30)")
+	}
+	if f.m {
+		parts = append(parts, "x86_64")
+	}
+	// On Debian coreutils, -p and -i return "unknown" for x86_64.
+	if f.p {
+		parts = append(parts, "unknown")
+	}
+	if f.i {
+		parts = append(parts, "unknown")
+	}
+	if f.o {
+		parts = append(parts, "GNU/Linux")
+	}
+	return strings.Join(parts, " ")
 }
 
 func cmdPs(args []string, state *ShellState) string {
