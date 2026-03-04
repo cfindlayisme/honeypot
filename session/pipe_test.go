@@ -940,7 +940,7 @@ func TestSimulatedLatencyPipelineOverhead(t *testing.T) {
 	pipeElapsed := time.Since(start)
 
 	// Pipeline should take measurably longer due to overhead.
-	// 3 stages × (2-8ms base + 1-3ms overhead) vs 1 stage × 0-2ms.
+	// 3 stages × (2-8ms base + 1-3ms overhead) vs 1 stage × 2-6ms.
 	if pipeElapsed <= singleElapsed {
 		t.Logf("single=%v, pipeline=%v (pipeline should generally be slower)", singleElapsed, pipeElapsed)
 	}

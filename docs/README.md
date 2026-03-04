@@ -136,7 +136,7 @@ Each command has a randomized execution delay to mimic realistic response times 
 
 | Category | Commands | Delay Range |
 |----------|----------|-------------|
-| Trivial | `whoami`, `id`, `echo`, `pwd`, `hostname`, `arch`, `history` | 0–2ms |
+| Trivial | `whoami`, `id`, `echo`, `pwd`, `hostname`, `arch`, `history` | 2–6ms |
 | Filesystem | `ls`, `cat`, `cd` | 1–5ms |
 | System info | `uname`, `date`, `uptime`, `free`, `df`, `lscpu`, `lsblk`, `env` | 1–5ms |
 | Process table | `ps`, `w` | 5–20ms |
@@ -146,7 +146,7 @@ Each command has a randomized execution delay to mimic realistic response times 
 | Network ops | `wget`, `curl` (DNS failure) | 200–800ms |
 | Read-only errors | `mkdir`, `touch`, `rm`, `rmdir`, `mv`, `cp` | 0–1ms |
 
-Pipeline commands accumulate an additional 1–3ms per stage to simulate pipe IPC overhead. The simulated delay is reflected in the `duration_ms` field of session logs.
+Pipeline commands accumulate an additional 1–3ms per stage to simulate pipe IPC overhead. Additionally, roughly 1 in 50 commands receives a 50–150ms scheduling spike to simulate kernel context switches or background daemon activity. The simulated delay is reflected in the `duration_ms` field of session logs.
 
 ## Fake Filesystem
 

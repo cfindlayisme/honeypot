@@ -95,6 +95,17 @@ const PipelineOverheadMin = 1 * time.Millisecond
 // PipelineOverheadMax is the maximum extra delay added per pipeline stage.
 const PipelineOverheadMax = 3 * time.Millisecond
 
+// SchedulerSpikeChance is the reciprocal probability of a scheduling spike.
+// On average, 1 in SchedulerSpikeChance commands will experience an extra
+// delay simulating a kernel scheduler or background daemon hiccup.
+const SchedulerSpikeChance = 50
+
+// SchedulerSpikeMin is the minimum extra delay for a scheduling spike.
+const SchedulerSpikeMin = 50 * time.Millisecond
+
+// SchedulerSpikeMax is the maximum extra delay for a scheduling spike.
+const SchedulerSpikeMax = 150 * time.Millisecond
+
 // DisableLatency disables simulated command latency. This is set to true
 // during tests to avoid unnecessary delays.
 var DisableLatency bool
@@ -104,14 +115,14 @@ var commandRegistry map[string]CommandEntry
 
 func init() {
 	commandRegistry = map[string]CommandEntry{
-		// Trivial commands: 0-2ms
-		"whoami":   {staticCmd("root"), 0, 2 * time.Millisecond},
-		"id":       {staticCmd("uid=0(root) gid=0(root) groups=0(root)"), 0, 2 * time.Millisecond},
-		"hostname": {cmdHostname, 0, 2 * time.Millisecond},
-		"arch":     {staticCmd("x86_64"), 0, 2 * time.Millisecond},
-		"echo":     {cmdEcho, 0, 2 * time.Millisecond},
-		"pwd":      {cmdPwd, 0, 2 * time.Millisecond},
-		"history":  {cmdHistory, 0, 2 * time.Millisecond},
+		// Trivial commands: 2-6ms
+		"whoami":   {staticCmd("root"), 2 * time.Millisecond, 6 * time.Millisecond},
+		"id":       {staticCmd("uid=0(root) gid=0(root) groups=0(root)"), 2 * time.Millisecond, 6 * time.Millisecond},
+		"hostname": {cmdHostname, 2 * time.Millisecond, 6 * time.Millisecond},
+		"arch":     {staticCmd("x86_64"), 2 * time.Millisecond, 6 * time.Millisecond},
+		"echo":     {cmdEcho, 2 * time.Millisecond, 6 * time.Millisecond},
+		"pwd":      {cmdPwd, 2 * time.Millisecond, 6 * time.Millisecond},
+		"history":  {cmdHistory, 2 * time.Millisecond, 6 * time.Millisecond},
 
 		// Filesystem commands: 1-5ms
 		"ls":  {cmdLs, 1 * time.Millisecond, 5 * time.Millisecond},
@@ -396,6 +407,10 @@ func simulateDelay(entry CommandEntry, state *ShellState) {
 	}
 	if state.InPipeline {
 		delay += PipelineOverheadMin + time.Duration(rand.Int64N(int64(PipelineOverheadMax-PipelineOverheadMin)))
+	}
+	// ~1 in 50 commands gets a scheduling spike (context switch / daemon hiccup).
+	if rand.IntN(SchedulerSpikeChance) == 0 {
+		delay += SchedulerSpikeMin + time.Duration(rand.Int64N(int64(SchedulerSpikeMax-SchedulerSpikeMin)))
 	}
 	if delay > 0 {
 		time.Sleep(delay)
