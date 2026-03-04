@@ -59,7 +59,7 @@ func NewProcessTable() *ProcessTable {
 		nextPID:   1300,
 	}
 	system := []*Process{
-		{PID: 1, User: "root", CPU: "0.0", Mem: "0.0", VSZ: 33552, RSS: 8192, TTY: "?", Stat: "Ss", Start: "Jul26", Time: "3:12", Command: "/sbin/init"},
+		{PID: 1, User: "root", CPU: "0.0", Mem: "0.0", VSZ: 33552, RSS: 8192, TTY: "?", Stat: "Ss", Start: "Jul26", Time: "3:12", Command: "/lib/systemd/systemd --system --deserialize 18"},
 		{PID: 218, User: "root", CPU: "0.0", Mem: "0.0", VSZ: 24284, RSS: 5632, TTY: "?", Stat: "Ss", Start: "Jul26", Time: "1:48", Command: "/lib/systemd/systemd-journald"},
 		{PID: 312, User: "root", CPU: "0.0", Mem: "0.0", VSZ: 15420, RSS: 4864, TTY: "?", Stat: "Ss", Start: "Jul26", Time: "0:05", Command: "sshd: /usr/sbin/sshd"},
 		{PID: 350, User: "root", CPU: "0.0", Mem: "0.0", VSZ: 8536, RSS: 3200, TTY: "?", Stat: "Ss", Start: "Jul26", Time: "0:42", Command: "/usr/sbin/cron -f"},

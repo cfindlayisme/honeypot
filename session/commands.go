@@ -106,6 +106,14 @@ const SchedulerSpikeMin = 50 * time.Millisecond
 // SchedulerSpikeMax is the maximum extra delay for a scheduling spike.
 const SchedulerSpikeMax = 150 * time.Millisecond
 
+// ErrorDelayMin is the minimum delay for error paths (command not found,
+// permission denied, no such file). Real shells still take a few ms to
+// search PATH and report failure.
+const ErrorDelayMin = 2 * time.Millisecond
+
+// ErrorDelayMax is the maximum delay for error paths.
+const ErrorDelayMax = 4 * time.Millisecond
+
 // DisableLatency disables simulated command latency. This is set to true
 // during tests to avoid unnecessary delays.
 var DisableLatency bool
@@ -417,6 +425,16 @@ func simulateDelay(entry CommandEntry, state *ShellState) {
 	}
 }
 
+// simulateErrorDelay adds a small delay for error paths (command not found,
+// permission denied, etc.) so they don't respond in 0ms.
+func simulateErrorDelay() {
+	if DisableLatency {
+		return
+	}
+	delay := ErrorDelayMin + time.Duration(rand.Int64N(int64(ErrorDelayMax-ErrorDelayMin)))
+	time.Sleep(delay)
+}
+
 // executeOne runs a single (non-piped) command.
 func executeOne(cmdLine string, state *ShellState) string {
 	parts := splitArgs(cmdLine)
@@ -430,14 +448,17 @@ func executeOne(cmdLine string, state *ShellState) string {
 	if strings.Contains(name, "/") {
 		fsEntry := models.Resolve(state.FS, state.CWD, name)
 		if fsEntry == nil {
+			simulateErrorDelay()
 			return translations.T("cmd.no_such_file", name)
 		}
 		if fsEntry.IsDir {
+			simulateErrorDelay()
 			return translations.T("cmd.is_directory", name)
 		}
 		base := path.Base(name)
 		cmdEntry, ok := commandRegistry[base]
 		if !ok {
+			simulateErrorDelay()
 			return translations.T("cmd.permission_denied", name)
 		}
 		result := cmdEntry.Handler(args, state)
@@ -447,6 +468,7 @@ func executeOne(cmdLine string, state *ShellState) string {
 
 	cmdEntry, ok := commandRegistry[name]
 	if !ok {
+		simulateErrorDelay()
 		return translations.T("cmd.not_found", name)
 	}
 	result := cmdEntry.Handler(args, state)

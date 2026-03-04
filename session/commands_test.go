@@ -265,7 +265,7 @@ func TestStaticCommands(t *testing.T) {
 		{"uname -n", "mx1"},
 		{"date", "2026"},
 		{"uptime", "up 247 days"},
-		{"ps", "/sbin/init"},
+		{"ps", "/lib/systemd/systemd"},
 		{"ps aux", "sshd"},
 		{"free", "Mem:"},
 		{"df", "/dev/sda2"},

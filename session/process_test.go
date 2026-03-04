@@ -16,7 +16,7 @@ func TestProcessTableNewHasSystemProcesses(t *testing.T) {
 		t.Fatalf("expected at least 7 system processes, got %d", len(procs))
 	}
 	// PID 1 should always be init.
-	if procs[0].PID != 1 || procs[0].Command != "/sbin/init" {
+	if procs[0].PID != 1 || procs[0].Command != "/lib/systemd/systemd --system --deserialize 18" {
 		t.Errorf("first process: PID=%d Command=%q", procs[0].PID, procs[0].Command)
 	}
 }
@@ -238,7 +238,7 @@ func TestFormatPSFull(t *testing.T) {
 	if !contains(out, "USER") || !contains(out, "PID") {
 		t.Error("missing header in full ps output")
 	}
-	if !contains(out, "/sbin/init") {
+	if !contains(out, "/lib/systemd/systemd --system --deserialize 18") {
 		t.Error("missing init process")
 	}
 	if !contains(out, "-bash") {
