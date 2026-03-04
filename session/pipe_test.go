@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ==========================================================================
@@ -897,5 +898,68 @@ func TestSplitCommandChainMixed(t *testing.T) {
 	segs := splitCommandChain("a; b && c")
 	if len(segs) != 3 {
 		t.Errorf("mixed = %d segments, want 3: %v", len(segs), segs)
+	}
+}
+
+// ==========================================================================
+// Simulated latency
+// ==========================================================================
+
+func TestSimulatedLatencyApplied(t *testing.T) {
+	// Re-enable latency for this test only.
+	DisableLatency = false
+	defer func() { DisableLatency = true }()
+
+	s := newState()
+	start := time.Now()
+	Execute("ls", s)
+	elapsed := time.Since(start)
+
+	// ls has MinDelay=1ms, so execution should take at least 1ms.
+	if elapsed < 1*time.Millisecond {
+		t.Errorf("ls took %v, expected >= 1ms with latency enabled", elapsed)
+	}
+}
+
+func TestSimulatedLatencyPipelineOverhead(t *testing.T) {
+	// Re-enable latency for this test only.
+	DisableLatency = false
+	defer func() { DisableLatency = true }()
+
+	s := newState()
+
+	// Single command.
+	start := time.Now()
+	Execute("echo hello", s)
+	singleElapsed := time.Since(start)
+
+	// Pipeline with 3 stages — each stage adds its own delay plus
+	// pipeline overhead (1-3ms per stage).
+	start = time.Now()
+	Execute("echo hello | grep hello | wc -l", s)
+	pipeElapsed := time.Since(start)
+
+	// Pipeline should take measurably longer due to overhead.
+	// 3 stages × (2-8ms base + 1-3ms overhead) vs 1 stage × 0-2ms.
+	if pipeElapsed <= singleElapsed {
+		t.Logf("single=%v, pipeline=%v (pipeline should generally be slower)", singleElapsed, pipeElapsed)
+	}
+	// Pipeline of 3 stages must take at least 3ms of overhead alone.
+	if pipeElapsed < 3*time.Millisecond {
+		t.Errorf("3-stage pipeline took %v, expected >= 3ms from overhead alone", pipeElapsed)
+	}
+}
+
+func TestSimulatedLatencyDisabled(t *testing.T) {
+	// DisableLatency is true by default in tests (set by TestMain).
+	s := newState()
+	start := time.Now()
+	// wget normally has 200-800ms delay.
+	Execute("wget http://example.com/test", s)
+	elapsed := time.Since(start)
+
+	// With latency disabled, should complete in well under 50ms.
+	if elapsed > 50*time.Millisecond {
+		t.Errorf("wget with latency disabled took %v, expected < 50ms", elapsed)
 	}
 }

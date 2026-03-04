@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"honeypot/models"
 	"honeypot/translations"
+	"math/rand/v2"
 	"path"
 	"sort"
 	"strconv"
@@ -77,36 +78,61 @@ func (s *ShellState) Prompt() string {
 // CommandHandler is a function that handles a shell command.
 type CommandHandler func(args []string, state *ShellState) string
 
-// commandRegistry maps command names to their handlers.
-var commandRegistry map[string]CommandHandler
+// CommandEntry pairs a handler with a simulated latency range. When the
+// command executes, a random delay between MinDelay and MaxDelay is
+// applied to mimic realistic execution times and make the honeypot
+// harder to fingerprint.
+type CommandEntry struct {
+	Handler  CommandHandler
+	MinDelay time.Duration
+	MaxDelay time.Duration
+}
+
+// PipelineOverheadMin is the minimum extra delay added per pipeline stage
+// to simulate pipe IPC overhead.
+const PipelineOverheadMin = 1 * time.Millisecond
+
+// PipelineOverheadMax is the maximum extra delay added per pipeline stage.
+const PipelineOverheadMax = 3 * time.Millisecond
+
+// DisableLatency disables simulated command latency. This is set to true
+// during tests to avoid unnecessary delays.
+var DisableLatency bool
+
+// commandRegistry maps command names to their entries.
+var commandRegistry map[string]CommandEntry
 
 func init() {
-	commandRegistry = map[string]CommandHandler{
-		"ls":       cmdLs,
-		"cat":      cmdCat,
-		"cd":       cmdCd,
-		"pwd":      cmdPwd,
-		"whoami":   staticCmd("root"),
-		"id":       staticCmd("uid=0(root) gid=0(root) groups=0(root)"),
-		"hostname": cmdHostname,
-		"arch":     staticCmd("x86_64"),
-		"echo":     cmdEcho,
-		"uname":    cmdUname,
-		"date":     cmdDate,
-		"uptime":   staticCmd(" 09:44:12 up 247 days,  6:18,  1 user,  load average: 0.12, 0.08, 0.03"),
-		"w":  cmdW,
-		"ps": cmdPs,
-		"free": staticCmd("               total        used        free      shared  buff/cache   available\n" +
+	commandRegistry = map[string]CommandEntry{
+		// Trivial commands: 0-2ms
+		"whoami":   {staticCmd("root"), 0, 2 * time.Millisecond},
+		"id":       {staticCmd("uid=0(root) gid=0(root) groups=0(root)"), 0, 2 * time.Millisecond},
+		"hostname": {cmdHostname, 0, 2 * time.Millisecond},
+		"arch":     {staticCmd("x86_64"), 0, 2 * time.Millisecond},
+		"echo":     {cmdEcho, 0, 2 * time.Millisecond},
+		"pwd":      {cmdPwd, 0, 2 * time.Millisecond},
+		"history":  {cmdHistory, 0, 2 * time.Millisecond},
+
+		// Filesystem commands: 1-5ms
+		"ls":  {cmdLs, 1 * time.Millisecond, 5 * time.Millisecond},
+		"cat": {cmdCat, 1 * time.Millisecond, 5 * time.Millisecond},
+		"cd":  {cmdCd, 1 * time.Millisecond, 5 * time.Millisecond},
+
+		// System info: 1-5ms
+		"uname":  {cmdUname, 1 * time.Millisecond, 5 * time.Millisecond},
+		"date":   {cmdDate, 1 * time.Millisecond, 5 * time.Millisecond},
+		"uptime": {staticCmd(" 09:44:12 up 247 days,  6:18,  1 user,  load average: 0.12, 0.08, 0.03"), 1 * time.Millisecond, 5 * time.Millisecond},
+		"free": {staticCmd("               total        used        free      shared  buff/cache   available\n" +
 			"Mem:            62Gi       4.2Gi        45Gi       128Mi        12Gi        56Gi\n" +
-			"Swap:          2.0Gi         0B       2.0Gi"),
-		"df": staticCmd("Filesystem      Size  Used Avail Use% Mounted on\n" +
+			"Swap:          2.0Gi         0B       2.0Gi"), 1 * time.Millisecond, 5 * time.Millisecond},
+		"df": {staticCmd("Filesystem      Size  Used Avail Use% Mounted on\n" +
 			"/dev/sda2       931G   48G  836G   6% /\n" +
 			"tmpfs            32G     0   32G   0% /dev/shm\n" +
 			"tmpfs            13G  1.4M   13G   1% /run\n" +
 			"/dev/sda1       512M   78M  435M  16% /boot\n" +
-			"tmpfs           6.3G   12K  6.3G   1% /run/user/0"),
-		"env":   cmdEnv,
-		"lscpu": staticCmd("Architecture:          x86_64\n" +
+			"tmpfs           6.3G   12K  6.3G   1% /run/user/0"), 1 * time.Millisecond, 5 * time.Millisecond},
+		"env": {cmdEnv, 1 * time.Millisecond, 5 * time.Millisecond},
+		"lscpu": {staticCmd("Architecture:          x86_64\n" +
 			"  CPU op-mode(s):      32-bit, 64-bit\n" +
 			"  Byte Order:          Little Endian\n" +
 			"CPU(s):                16\n" +
@@ -127,38 +153,50 @@ func init() {
 			"  L1d:                 256 KiB (8 instances)\n" +
 			"  L1i:                 256 KiB (8 instances)\n" +
 			"  L2:                  2 MiB (8 instances)\n" +
-			"  L3:                  20 MiB (1 instance)"),
-		"lsblk": staticCmd("NAME   MAJ:MIN RM   SIZE RO TYPE MOUNTPOINTS\n" +
+			"  L3:                  20 MiB (1 instance)"), 1 * time.Millisecond, 5 * time.Millisecond},
+		"lsblk": {staticCmd("NAME   MAJ:MIN RM   SIZE RO TYPE MOUNTPOINTS\n" +
 			"sda      8:0    0 931.5G  0 disk\n" +
 			"├─sda1   8:1    0   512M  0 part /boot\n" +
-			"└─sda2   8:2    0   931G  0 part /"),
-		"ifconfig": staticCmd("eth0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n" +
+			"└─sda2   8:2    0   931G  0 part /"), 1 * time.Millisecond, 5 * time.Millisecond},
+
+		// Process table: 5-20ms
+		"ps": {cmdPs, 5 * time.Millisecond, 20 * time.Millisecond},
+		"w":  {cmdW, 5 * time.Millisecond, 20 * time.Millisecond},
+
+		// Text processing: 2-8ms
+		"grep": {cmdGrep, 2 * time.Millisecond, 8 * time.Millisecond},
+		"head": {cmdHead, 2 * time.Millisecond, 8 * time.Millisecond},
+		"tail": {cmdTail, 2 * time.Millisecond, 8 * time.Millisecond},
+		"wc":   {cmdWc, 2 * time.Millisecond, 8 * time.Millisecond},
+		"sort": {cmdSort, 2 * time.Millisecond, 8 * time.Millisecond},
+		"uniq": {cmdUniq, 2 * time.Millisecond, 8 * time.Millisecond},
+		"awk":  {cmdAwk, 2 * time.Millisecond, 8 * time.Millisecond},
+
+		// Network info: 2-10ms
+		"ifconfig": {staticCmd("eth0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n" +
 			"        inet 10.0.1.25  netmask 255.255.255.0  broadcast 10.0.1.255\n" +
 			"        inet6 fe80::d6ae:52ff:fe4a:1c38  prefixlen 64  scopeid 0x20<link>\n" +
 			"        ether d4:ae:52:4a:1c:38  txqueuelen 1000  (Ethernet)\n" +
 			"        RX packets 89421053  bytes 71284631052 (66.3 GiB)\n" +
-			"        TX packets 42819410  bytes 38412994128 (35.7 GiB)"),
-		"ip":      cmdIp,
-		"history": cmdHistory,
-		// Read-only filesystem error commands.
-		"mkdir": readOnlyCmd,
-		"touch": readOnlyCmd,
-		"rm":    readOnlyCmd,
-		"rmdir": readOnlyCmd,
-		"mv":    readOnlyCmd,
-		"cp":    readOnlyCmd,
-		"wget":    cmdWget,
-		"curl":    cmdCurl,
-		"whereis": cmdWhereis,
-		"which":   cmdWhich,
-		"type":    cmdType,
-		"grep":    cmdGrep,
-		"head":    cmdHead,
-		"tail":    cmdTail,
-		"wc":      cmdWc,
-		"sort":    cmdSort,
-		"uniq":    cmdUniq,
-		"awk":     cmdAwk,
+			"        TX packets 42819410  bytes 38412994128 (35.7 GiB)"), 2 * time.Millisecond, 10 * time.Millisecond},
+		"ip": {cmdIp, 2 * time.Millisecond, 10 * time.Millisecond},
+
+		// Path search: 2-8ms
+		"whereis": {cmdWhereis, 2 * time.Millisecond, 8 * time.Millisecond},
+		"which":   {cmdWhich, 2 * time.Millisecond, 8 * time.Millisecond},
+		"type":    {cmdType, 2 * time.Millisecond, 8 * time.Millisecond},
+
+		// Network ops (DNS failure): 200-800ms
+		"wget": {cmdWget, 200 * time.Millisecond, 800 * time.Millisecond},
+		"curl": {cmdCurl, 200 * time.Millisecond, 800 * time.Millisecond},
+
+		// Read-only filesystem errors: 0-1ms
+		"mkdir": {readOnlyCmd, 0, 1 * time.Millisecond},
+		"touch": {readOnlyCmd, 0, 1 * time.Millisecond},
+		"rm":    {readOnlyCmd, 0, 1 * time.Millisecond},
+		"rmdir": {readOnlyCmd, 0, 1 * time.Millisecond},
+		"mv":    {readOnlyCmd, 0, 1 * time.Millisecond},
+		"cp":    {readOnlyCmd, 0, 1 * time.Millisecond},
 	}
 }
 
@@ -345,6 +383,25 @@ func splitArgs(cmdLine string) []string {
 	return args
 }
 
+// simulateDelay sleeps for a random duration between min and max, plus
+// pipeline overhead when state.InPipeline is true. Skipped when
+// DisableLatency is true (e.g. during tests).
+func simulateDelay(entry CommandEntry, state *ShellState) {
+	if DisableLatency {
+		return
+	}
+	delay := entry.MinDelay
+	if entry.MaxDelay > entry.MinDelay {
+		delay += time.Duration(rand.Int64N(int64(entry.MaxDelay - entry.MinDelay)))
+	}
+	if state.InPipeline {
+		delay += PipelineOverheadMin + time.Duration(rand.Int64N(int64(PipelineOverheadMax-PipelineOverheadMin)))
+	}
+	if delay > 0 {
+		time.Sleep(delay)
+	}
+}
+
 // executeOne runs a single (non-piped) command.
 func executeOne(cmdLine string, state *ShellState) string {
 	parts := splitArgs(cmdLine)
@@ -356,26 +413,30 @@ func executeOne(cmdLine string, state *ShellState) string {
 
 	// Path-based invocation (e.g. /usr/bin/ls, ./ls).
 	if strings.Contains(name, "/") {
-		entry := models.Resolve(state.FS, state.CWD, name)
-		if entry == nil {
+		fsEntry := models.Resolve(state.FS, state.CWD, name)
+		if fsEntry == nil {
 			return translations.T("cmd.no_such_file", name)
 		}
-		if entry.IsDir {
+		if fsEntry.IsDir {
 			return translations.T("cmd.is_directory", name)
 		}
 		base := path.Base(name)
-		handler, ok := commandRegistry[base]
+		cmdEntry, ok := commandRegistry[base]
 		if !ok {
 			return translations.T("cmd.permission_denied", name)
 		}
-		return handler(args, state)
+		result := cmdEntry.Handler(args, state)
+		simulateDelay(cmdEntry, state)
+		return result
 	}
 
-	handler, ok := commandRegistry[name]
+	cmdEntry, ok := commandRegistry[name]
 	if !ok {
 		return translations.T("cmd.not_found", name)
 	}
-	return handler(args, state)
+	result := cmdEntry.Handler(args, state)
+	simulateDelay(cmdEntry, state)
+	return result
 }
 
 // staticCmd returns a handler that always outputs the same string.

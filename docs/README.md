@@ -74,6 +74,7 @@ If `config.ini` is not present, defaults are used (SSH on `:2222`, SMTP on `:252
 - **ServeShell()**: PTY byte-by-byte input loop (handles Enter, Backspace, Ctrl-C/D/U) with 10-minute idle timeout and 64KB line buffer limit
 - **HandleSession()**: SSH request dispatcher (pty-req, shell, exec) with clean teardown
 - **Execute()**: Command parser and handler dispatch with pipe (`|`), semicolon (`;`), and `&&` chaining support (up to 12 pipe stages per pipeline, enforces a 64KB max command length)
+- **CommandEntry**: Pairs each handler with a simulated latency range (min/max delay) to mimic realistic execution times
 - **Command handlers**: `ls`, `cat`, `cd`, `pwd`, `echo`, `uname`, `ps`, `free`, `df`, `env`, `ip`, `ifconfig`, `lscpu`, `lsblk`, `wget`, `curl`, `history`, `date`, `w`, `grep`, `head`, `tail`, `wc`, `sort`, `uniq`, `awk`, and more
 
 ### `networking`
@@ -128,6 +129,24 @@ Each SSH session channel runs in its own goroutine with:
 - **Idle timeout**: Sessions are automatically disconnected after 10 minutes of inactivity
 - **Input limits**: Line buffer capped at 64KB (prevents memory exhaustion from data without newlines) and command length capped at 64KB
 - **Pipeline limit**: Pipe chains are limited to 12 stages to prevent resource abuse
+
+## Simulated Latency
+
+Each command has a randomized execution delay to mimic realistic response times and make the honeypot harder to fingerprint. Delays are defined per command category:
+
+| Category | Commands | Delay Range |
+|----------|----------|-------------|
+| Trivial | `whoami`, `id`, `echo`, `pwd`, `hostname`, `arch`, `history` | 0–2ms |
+| Filesystem | `ls`, `cat`, `cd` | 1–5ms |
+| System info | `uname`, `date`, `uptime`, `free`, `df`, `lscpu`, `lsblk`, `env` | 1–5ms |
+| Process table | `ps`, `w` | 5–20ms |
+| Text processing | `grep`, `head`, `tail`, `wc`, `sort`, `uniq`, `awk` | 2–8ms |
+| Network info | `ifconfig`, `ip` | 2–10ms |
+| Path search | `whereis`, `which`, `type` | 2–8ms |
+| Network ops | `wget`, `curl` (DNS failure) | 200–800ms |
+| Read-only errors | `mkdir`, `touch`, `rm`, `rmdir`, `mv`, `cp` | 0–1ms |
+
+Pipeline commands accumulate an additional 1–3ms per stage to simulate pipe IPC overhead. The simulated delay is reflected in the `duration_ms` field of session logs.
 
 ## Fake Filesystem
 
