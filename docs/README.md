@@ -73,7 +73,7 @@ If `config.ini` is not present, defaults are used (SSH on `:2222`, SMTP on `:252
 - **ProcessTable**: Thread-safe fake process table tracking system daemons and user commands, with a per-session 128KB memory budget
 - **ServeShell()**: PTY byte-by-byte input loop (handles Enter, Backspace, Ctrl-C/D/U) with 10-minute idle timeout and 64KB line buffer limit
 - **HandleSession()**: SSH request dispatcher (pty-req, shell, exec) with clean teardown
-- **Execute()**: Command parser and handler dispatch with pipe (`|`) support (up to 12 stages, enforces a 64KB max command length)
+- **Execute()**: Command parser and handler dispatch with pipe (`|`), semicolon (`;`), and `&&` chaining support (up to 12 pipe stages per pipeline, enforces a 64KB max command length)
 - **Command handlers**: `ls`, `cat`, `cd`, `pwd`, `echo`, `uname`, `ps`, `free`, `df`, `env`, `ip`, `ifconfig`, `lscpu`, `lsblk`, `wget`, `curl`, `history`, `date`, `w`, `grep`, `head`, `tail`, `wc`, `sort`, `uniq`, `awk`, and more
 
 ### `networking`
@@ -301,3 +301,4 @@ Each document includes reverse DNS lookup results, the password used for authent
 | `exit`, `logout` | Closes session |
 | `/usr/bin/<cmd>`, `./cmd` | Path-based command invocation |
 | `cmd1 \| cmd2 \| cmd3` | Pipe support — up to 12 stages, any command can participate |
+| `cmd1; cmd2`, `cmd1 && cmd2` | Command chaining — sequential execution |

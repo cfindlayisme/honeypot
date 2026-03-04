@@ -16,20 +16,47 @@ import (
 
 func TestCommandChainingWithSemicolon(t *testing.T) {
 	s := newState()
-	// "id; cat /etc/shadow" should be treated as ONE unknown command "id;"
-	// followed by args, NOT as two commands.
+	// Semicolons are now supported — both commands should run.
+	out := Execute("id; whoami", s)
+	if !strings.Contains(out, "uid=0(root)") {
+		t.Errorf("semicolon: id should produce output: %q", out)
+	}
+	if !strings.Contains(out, "root") {
+		t.Errorf("semicolon: whoami should produce output: %q", out)
+	}
+}
+
+func TestCommandChainingWithSemicolonShadowNonRoot(t *testing.T) {
+	s := newState()
+	s.User = "postfix"
+	// Semicolon chaining should not bypass permission checks.
 	out := Execute("id; cat /etc/shadow", s)
-	// The shell should try to run "id;" which doesn't exist.
-	if strings.Contains(out, "root:$6$") {
-		t.Error("semicolon chaining leaked shadow contents")
+	if strings.Contains(out, "$6$") {
+		t.Error("semicolon chaining leaked shadow contents to non-root")
+	}
+	if !strings.Contains(out, "Permission denied") {
+		t.Errorf("semicolon: shadow should be denied for non-root: %q", out)
 	}
 }
 
 func TestCommandChainingWithAnd(t *testing.T) {
 	s := newState()
+	// && is now supported — both commands should run.
+	out := Execute("whoami && id", s)
+	if !strings.Contains(out, "root") {
+		t.Errorf("&&: whoami should produce output: %q", out)
+	}
+	if !strings.Contains(out, "uid=0(root)") {
+		t.Errorf("&&: id should produce output: %q", out)
+	}
+}
+
+func TestCommandChainingWithAndShadowNonRoot(t *testing.T) {
+	s := newState()
+	s.User = "postfix"
 	out := Execute("true && cat /etc/shadow", s)
-	if strings.Contains(out, "root:$6$") {
-		t.Error("&& chaining leaked shadow contents")
+	if strings.Contains(out, "$6$") {
+		t.Error("&& chaining leaked shadow contents to non-root")
 	}
 }
 

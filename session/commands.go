@@ -172,9 +172,9 @@ const MaxCommandLength = 64 * 1024
 // what bash produces when the process limit is hit.
 const MaxPipelineStages = 12
 
-// Execute parses and runs a command line, supporting pipes (|).
-// The full command line (including pipes) is what callers log, so
-// piped commands appear naturally in session logs.
+// Execute parses and runs a command line, supporting semicolons (;),
+// logical AND (&&), and pipes (|). The full command line is what callers
+// log, so chained commands appear naturally in session logs.
 func Execute(cmdLine string, state *ShellState) string {
 	cmdLine = strings.TrimSpace(cmdLine)
 	if cmdLine == "" {
@@ -185,7 +185,25 @@ func Execute(cmdLine string, state *ShellState) string {
 		return translations.T("cmd.not_found", cmdLine[:20]+"...")
 	}
 
-	// Split on pipe operator.
+	// First split on command separators (; and &&).
+	segments := splitCommandChain(cmdLine)
+
+	var outputs []string
+	for _, seg := range segments {
+		seg = strings.TrimSpace(seg)
+		if seg == "" {
+			continue
+		}
+		out := executePipeline(seg, state)
+		if out != "" {
+			outputs = append(outputs, out)
+		}
+	}
+	return strings.Join(outputs, "\n")
+}
+
+// executePipeline runs a single pipeline (possibly just one command).
+func executePipeline(cmdLine string, state *ShellState) string {
 	stages := splitPipeline(cmdLine)
 
 	if len(stages) > MaxPipelineStages {
@@ -195,7 +213,6 @@ func Execute(cmdLine string, state *ShellState) string {
 	isPipeline := len(stages) > 1
 	state.InPipeline = isPipeline
 
-	// Execute each stage, feeding the previous output as StdinPipe.
 	var output string
 	for i, stage := range stages {
 		stage = strings.TrimSpace(stage)
@@ -213,6 +230,51 @@ func Execute(cmdLine string, state *ShellState) string {
 	state.StdinPipe = ""
 	state.InPipeline = false
 	return output
+}
+
+// splitCommandChain splits a command line on unquoted ; and && operators.
+// Double semicolons (;;) are not split. || is not treated as a separator
+// (it has no meaningful difference from ; in a honeypot without exit codes).
+func splitCommandChain(cmdLine string) []string {
+	var segments []string
+	var current strings.Builder
+	inSingle := false
+	inDouble := false
+
+	for i := 0; i < len(cmdLine); i++ {
+		ch := cmdLine[i]
+		switch {
+		case ch == '\'' && !inDouble:
+			inSingle = !inSingle
+			current.WriteByte(ch)
+		case ch == '"' && !inSingle:
+			inDouble = !inDouble
+			current.WriteByte(ch)
+		case ch == ';' && !inSingle && !inDouble:
+			// Don't split on ;; — treat as literal.
+			if i+1 < len(cmdLine) && cmdLine[i+1] == ';' {
+				current.WriteByte(';')
+				current.WriteByte(';')
+				i++
+			} else {
+				segments = append(segments, current.String())
+				current.Reset()
+			}
+		case ch == '&' && !inSingle && !inDouble:
+			// Split on && (logical AND). Single & is kept as literal.
+			if i+1 < len(cmdLine) && cmdLine[i+1] == '&' {
+				segments = append(segments, current.String())
+				current.Reset()
+				i++ // skip the second &
+			} else {
+				current.WriteByte(ch)
+			}
+		default:
+			current.WriteByte(ch)
+		}
+	}
+	segments = append(segments, current.String())
+	return segments
 }
 
 // splitPipeline splits a command line on single unquoted pipe characters.
