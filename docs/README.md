@@ -74,7 +74,7 @@ If `config.ini` is not present, defaults are used (SSH on `:2222`, SMTP on `:252
 - **ServeShell()**: PTY byte-by-byte input loop (handles Enter, Backspace, Ctrl-C/D/U) with 10-minute idle timeout and 64KB line buffer limit
 - **HandleSession()**: SSH request dispatcher (pty-req, shell, exec) with clean teardown
 - **Execute()**: Command parser and handler dispatch with pipe (`|`) support (up to 12 stages, enforces a 64KB max command length)
-- **Command handlers**: `ls`, `cat`, `cd`, `pwd`, `echo`, `uname`, `ps`, `free`, `df`, `env`, `ip`, `ifconfig`, `lscpu`, `lsblk`, `wget`, `curl`, `history`, `date`, `w`, `grep`, `head`, `tail`, `wc`, `sort`, `uniq`, and more
+- **Command handlers**: `ls`, `cat`, `cd`, `pwd`, `echo`, `uname`, `ps`, `free`, `df`, `env`, `ip`, `ifconfig`, `lscpu`, `lsblk`, `wget`, `curl`, `history`, `date`, `w`, `grep`, `head`, `tail`, `wc`, `sort`, `uniq`, `awk`, and more
 
 ### `networking`
 - **Server**: SSH server setup with host key and auth config
@@ -297,6 +297,7 @@ Each document includes reverse DNS lookup results, the password used for authent
 | `whereis`, `which`, `type` | Searches bin dirs for command locations dynamically |
 | `grep`, `head`, `tail` | Filter/slice output (work standalone or with pipes) |
 | `wc`, `sort`, `uniq` | Count, sort, deduplicate lines (work standalone or with pipes) |
+| `awk` | Field extraction, pattern matching, BEGIN/END blocks (subset; no system/exec) |
 | `exit`, `logout` | Closes session |
 | `/usr/bin/<cmd>`, `./cmd` | Path-based command invocation |
 | `cmd1 \| cmd2 \| cmd3` | Pipe support — up to 12 stages, any command can participate |

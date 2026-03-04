@@ -510,3 +510,217 @@ func TestPipeDoesNotAffectProcessTable(t *testing.T) {
 		t.Errorf("pipe leaked processes: before=%d after=%d", initial, after)
 	}
 }
+
+// ==========================================================================
+// awk tests — standalone and piped
+// ==========================================================================
+
+func TestAwkNoArgs(t *testing.T) {
+	s := newState()
+	out := Execute("awk", s)
+	if !strings.Contains(out, "Usage") {
+		t.Errorf("awk no args = %q", out)
+	}
+}
+
+func TestAwkPrintAll(t *testing.T) {
+	s := newState()
+	out := Execute("awk '{print}' /etc/passwd", s)
+	if !strings.Contains(out, "root:x:0:0") {
+		t.Errorf("awk print all = %q", out)
+	}
+}
+
+func TestAwkPrintField(t *testing.T) {
+	s := newState()
+	out := Execute("awk -F: '{print $1}' /etc/passwd", s)
+	if !strings.Contains(out, "root") {
+		t.Errorf("awk -F: print $1 = %q", out)
+	}
+	// Should NOT contain the full passwd line.
+	if strings.Contains(out, "root:x:0:0") {
+		t.Errorf("awk -F: print $1 should only print first field: %q", out)
+	}
+}
+
+func TestAwkPrintMultipleFields(t *testing.T) {
+	s := newState()
+	out := Execute("awk -F: '{print $1, $3}' /etc/passwd", s)
+	if !strings.Contains(out, "root") {
+		t.Errorf("awk print $1, $3 = %q", out)
+	}
+}
+
+func TestAwkPrintZero(t *testing.T) {
+	s := newState()
+	out := Execute("awk '{print $0}' /etc/passwd", s)
+	if !strings.Contains(out, "root:x:0:0") {
+		t.Errorf("awk print $0 = %q", out)
+	}
+}
+
+func TestAwkPatternMatch(t *testing.T) {
+	s := newState()
+	out := Execute("awk '/root/' /etc/passwd", s)
+	if !strings.Contains(out, "root") {
+		t.Errorf("awk /root/ = %q", out)
+	}
+}
+
+func TestAwkPatternNoMatch(t *testing.T) {
+	s := newState()
+	out := Execute("awk '/ZZZNOMATCH/' /etc/passwd", s)
+	if out != "" {
+		t.Errorf("awk no match = %q", out)
+	}
+}
+
+func TestAwkPatternWithAction(t *testing.T) {
+	s := newState()
+	out := Execute("awk -F: '/root/{print $1}' /etc/passwd", s)
+	if out != "root" {
+		t.Errorf("awk /root/{print $1} = %q, want 'root'", out)
+	}
+}
+
+func TestAwkNR(t *testing.T) {
+	s := newState()
+	out := Execute("awk '{print NR, $0}' /etc/passwd", s)
+	if !strings.HasPrefix(out, "1 ") {
+		t.Errorf("awk NR should start with '1 ': %q", out)
+	}
+}
+
+func TestAwkNF(t *testing.T) {
+	s := newState()
+	out := Execute("awk -F: '{print NF}' /etc/passwd", s)
+	out = strings.TrimSpace(out)
+	// root:x:0:0:root:/root:/bin/bash has 7 fields.
+	if out != "7" {
+		t.Errorf("awk NF = %q, want 7", out)
+	}
+}
+
+func TestAwkDollarNF(t *testing.T) {
+	s := newState()
+	out := Execute("awk -F: '{print $NF}' /etc/passwd", s)
+	if !strings.Contains(out, "/bin/bash") {
+		t.Errorf("awk $NF = %q, want /bin/bash", out)
+	}
+}
+
+func TestAwkEndBlock(t *testing.T) {
+	s := newState()
+	out := Execute("awk 'END{print NR}' /etc/passwd", s)
+	out = strings.TrimSpace(out)
+	if out != "1" {
+		t.Errorf("awk END{print NR} = %q, want 1", out)
+	}
+}
+
+func TestAwkBeginBlock(t *testing.T) {
+	s := newState()
+	out := Execute(`awk 'BEGIN{print "header"}{print $0}' /etc/hostname`, s)
+	if !strings.HasPrefix(out, "header") {
+		t.Errorf("awk BEGIN block = %q, want to start with 'header'", out)
+	}
+	if !strings.Contains(out, "mx1") {
+		t.Errorf("awk BEGIN block missing hostname: %q", out)
+	}
+}
+
+func TestAwkLiteralString(t *testing.T) {
+	s := newState()
+	out := Execute(`awk -F: '{print $1, "->", $NF}' /etc/passwd`, s)
+	if !strings.Contains(out, "root -> /bin/bash") {
+		t.Errorf("awk literal string = %q", out)
+	}
+}
+
+func TestAwkPipedInput(t *testing.T) {
+	s := newState()
+	out := Execute("cat /etc/passwd | awk -F: '{print $1}'", s)
+	if !strings.Contains(out, "root") {
+		t.Errorf("piped awk = %q", out)
+	}
+	if strings.Contains(out, "root:x:0:0") {
+		t.Errorf("piped awk should only print first field: %q", out)
+	}
+}
+
+func TestAwkPsAuxPipe(t *testing.T) {
+	s := newState()
+	// Common attacker pattern: ps aux | awk '{print $1, $11}'
+	out := Execute("ps aux | awk '{print $1}'", s)
+	if !strings.Contains(out, "root") {
+		t.Errorf("ps aux | awk = %q", out)
+	}
+}
+
+func TestAwkNonexistentFile(t *testing.T) {
+	s := newState()
+	out := Execute("awk '{print}' /etc/nonexistent", s)
+	if !strings.Contains(out, "No such file or directory") {
+		t.Errorf("awk nonexistent = %q", out)
+	}
+}
+
+func TestAwkDirectory(t *testing.T) {
+	s := newState()
+	out := Execute("awk '{print}' /etc", s)
+	if !strings.Contains(out, "Is a directory") {
+		t.Errorf("awk directory = %q", out)
+	}
+}
+
+func TestAwkFieldOutOfRange(t *testing.T) {
+	s := newState()
+	// $99 on a line with fewer fields should return empty.
+	out := Execute("awk '{print $99}' /etc/hostname", s)
+	out = strings.TrimSpace(out)
+	if out != "" {
+		t.Errorf("awk $99 = %q, want empty", out)
+	}
+}
+
+func TestAwkDefaultWhitespaceSplit(t *testing.T) {
+	s := newState()
+	// Without -F, awk splits on whitespace.
+	out := Execute("echo hello world foo | awk '{print $2}'", s)
+	if out != "world" {
+		t.Errorf("awk whitespace split = %q, want 'world'", out)
+	}
+}
+
+func TestAwkThreeStagePipe(t *testing.T) {
+	s := newState()
+	out := Execute("cat /etc/passwd | awk -F: '{print $1}' | grep root", s)
+	if out != "root" {
+		t.Errorf("cat | awk | grep = %q, want 'root'", out)
+	}
+}
+
+// Security: awk should never execute real code.
+func TestAwkNoCodeExecution(t *testing.T) {
+	s := newState()
+	dangerous := []string{
+		`awk 'BEGIN{system("id")}'`,
+		`awk 'BEGIN{print | "sh"}'`,
+		`awk '{cmd="id"; cmd | getline; print}'`,
+	}
+	for _, cmd := range dangerous {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("panic on %q: %v", cmd, r)
+				}
+			}()
+			out := Execute(cmd, s)
+			// system() and getline are not implemented — should produce
+			// empty or harmless output, never real command execution.
+			if strings.Contains(out, "uid=") {
+				t.Errorf("awk executed real code: cmd=%q out=%q", cmd, out)
+			}
+		}()
+	}
+}

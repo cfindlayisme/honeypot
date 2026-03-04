@@ -6,6 +6,7 @@ import (
 	"honeypot/translations"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -157,6 +158,7 @@ func init() {
 		"wc":      cmdWc,
 		"sort":    cmdSort,
 		"uniq":    cmdUniq,
+		"awk":     cmdAwk,
 	}
 }
 
@@ -248,9 +250,42 @@ func splitPipeline(cmdLine string) []string {
 	return stages
 }
 
+// splitArgs splits a command line into tokens, respecting single and double
+// quotes. Quotes are preserved in the tokens so that commands like awk can
+// detect and strip them. Unquoted tokens are split on whitespace.
+func splitArgs(cmdLine string) []string {
+	var args []string
+	var current strings.Builder
+	inSingle := false
+	inDouble := false
+
+	for i := 0; i < len(cmdLine); i++ {
+		ch := cmdLine[i]
+		switch {
+		case ch == '\'' && !inDouble:
+			inSingle = !inSingle
+			current.WriteByte(ch)
+		case ch == '"' && !inSingle:
+			inDouble = !inDouble
+			current.WriteByte(ch)
+		case (ch == ' ' || ch == '\t') && !inSingle && !inDouble:
+			if current.Len() > 0 {
+				args = append(args, current.String())
+				current.Reset()
+			}
+		default:
+			current.WriteByte(ch)
+		}
+	}
+	if current.Len() > 0 {
+		args = append(args, current.String())
+	}
+	return args
+}
+
 // executeOne runs a single (non-piped) command.
 func executeOne(cmdLine string, state *ShellState) string {
-	parts := strings.Fields(cmdLine)
+	parts := splitArgs(cmdLine)
 	if len(parts) == 0 {
 		return ""
 	}
@@ -1088,4 +1123,330 @@ func cmdUniq(args []string, state *ShellState) string {
 		result = append(result, prev)
 	}
 	return strings.Join(result, "\n")
+}
+
+// cmdAwk implements a subset of awk that covers common attacker patterns:
+//   - Field printing: awk '{print $1}', awk '{print $1, $3}'
+//   - Custom separator: awk -F: '{print $1}'
+//   - Pattern matching: awk '/pattern/', awk '/pattern/{print $2}'
+//   - NR (line number) and NF (number of fields) variables
+//   - $0 (entire line), $NF (last field)
+//   - BEGIN{…} and END{…} blocks (print only)
+//
+// All processing is pure string manipulation — no eval, no exec.
+func cmdAwk(args []string, state *ShellState) string {
+	if len(args) == 0 {
+		return "Usage: awk [OPTION] 'program' [FILE]..."
+	}
+
+	sep := " "
+	splitWhitespace := true
+	var program string
+	var files []string
+
+	for i := 0; i < len(args); i++ {
+		if args[i] == "-F" && i+1 < len(args) {
+			sep = args[i+1]
+			splitWhitespace = false
+			i++
+		} else if strings.HasPrefix(args[i], "-F") {
+			sep = args[i][2:]
+			splitWhitespace = false
+		} else if program == "" {
+			program = args[i]
+		} else {
+			files = append(files, args[i])
+		}
+	}
+
+	if program == "" {
+		return "Usage: awk [OPTION] 'program' [FILE]..."
+	}
+
+	// Strip surrounding quotes that the fake shell doesn't remove.
+	program = strings.Trim(program, "'\"")
+
+	// Determine input.
+	var input string
+	if len(files) > 0 {
+		var parts []string
+		for _, f := range files {
+			entry := models.Resolve(state.FS, state.CWD, f)
+			if entry == nil {
+				parts = append(parts, fmt.Sprintf("awk: fatal: can't open file `%s' for reading: No such file or directory", f))
+				continue
+			}
+			if entry.IsDir {
+				parts = append(parts, fmt.Sprintf("awk: fatal: can't open file `%s' for reading: Is a directory", f))
+				continue
+			}
+			parts = append(parts, strings.TrimRight(entry.Content, "\n"))
+		}
+		input = strings.Join(parts, "\n")
+	} else {
+		input = state.StdinPipe
+	}
+
+	// Parse BEGIN / main / END blocks.
+	beginBody, mainProg, endBody := awkSplitBlocks(program)
+
+	var output []string
+
+	// BEGIN block.
+	if beginBody != "" {
+		if out := awkEvalPrint(beginBody, "", nil, 0, 0, sep); out != "" {
+			output = append(output, out)
+		}
+	}
+
+	// Main block.
+	if input != "" && mainProg != "" {
+		lines := strings.Split(strings.TrimRight(input, "\n"), "\n")
+		pattern, action := awkParseRule(mainProg)
+
+		for nr, line := range lines {
+			var fields []string
+			if splitWhitespace {
+				fields = strings.Fields(line)
+			} else {
+				fields = strings.Split(line, sep)
+			}
+
+			if pattern != "" && !strings.Contains(line, pattern) {
+				continue
+			}
+
+			if action == "" {
+				// No action — default is print $0.
+				output = append(output, line)
+			} else {
+				if out := awkEvalPrint(action, line, fields, nr+1, len(fields), sep); out != "" {
+					output = append(output, out)
+				}
+			}
+		}
+	}
+
+	// END block.
+	if endBody != "" {
+		lineCount := 0
+		if input != "" {
+			lineCount = len(strings.Split(strings.TrimRight(input, "\n"), "\n"))
+		}
+		if out := awkEvalPrint(endBody, "", nil, lineCount, 0, sep); out != "" {
+			output = append(output, out)
+		}
+	}
+
+	return strings.Join(output, "\n")
+}
+
+// awkSplitBlocks extracts BEGIN{…}, END{…}, and the main program body.
+func awkSplitBlocks(program string) (begin, main, end string) {
+	main = program
+
+	if idx := strings.Index(program, "BEGIN{"); idx >= 0 {
+		body, closing := awkExtractBraces(program[idx+5:])
+		if closing >= 0 {
+			begin = body
+			main = strings.TrimSpace(program[:idx] + program[idx+5+closing+1:])
+		}
+	} else if idx := strings.Index(program, "BEGIN {"); idx >= 0 {
+		body, closing := awkExtractBraces(program[idx+6:])
+		if closing >= 0 {
+			begin = body
+			main = strings.TrimSpace(program[:idx] + program[idx+6+closing+1:])
+		}
+	}
+
+	if idx := strings.Index(main, "END{"); idx >= 0 {
+		body, closing := awkExtractBraces(main[idx+3:])
+		if closing >= 0 {
+			end = body
+			main = strings.TrimSpace(main[:idx] + main[idx+3+closing+1:])
+		}
+	} else if idx := strings.Index(main, "END {"); idx >= 0 {
+		body, closing := awkExtractBraces(main[idx+4:])
+		if closing >= 0 {
+			end = body
+			main = strings.TrimSpace(main[:idx] + main[idx+4+closing+1:])
+		}
+	}
+
+	return begin, main, end
+}
+
+// awkExtractBraces finds the matching } for a string starting right after {.
+// Returns the body inside the braces and the index of the closing brace.
+func awkExtractBraces(s string) (string, int) {
+	if len(s) == 0 || s[0] != '{' {
+		return "", -1
+	}
+	depth := 1
+	for i := 1; i < len(s); i++ {
+		switch s[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return strings.TrimSpace(s[1:i]), i
+			}
+		}
+	}
+	return "", -1
+}
+
+// awkParseRule splits a rule like /pattern/{action} or {action} or /pattern/.
+func awkParseRule(rule string) (pattern, action string) {
+	rule = strings.TrimSpace(rule)
+
+	// /pattern/{action} or /pattern/
+	if strings.HasPrefix(rule, "/") {
+		end := strings.Index(rule[1:], "/")
+		if end >= 0 {
+			pattern = rule[1 : end+1]
+			rest := strings.TrimSpace(rule[end+2:])
+			if strings.HasPrefix(rest, "{") && strings.HasSuffix(rest, "}") {
+				action = strings.TrimSpace(rest[1 : len(rest)-1])
+			} else if rest == "" {
+				action = ""
+			}
+			return pattern, action
+		}
+	}
+
+	// {action} only
+	if strings.HasPrefix(rule, "{") && strings.HasSuffix(rule, "}") {
+		action = strings.TrimSpace(rule[1 : len(rule)-1])
+		return "", action
+	}
+
+	// Bare pattern (no slashes) — treat entire rule as pattern.
+	return rule, ""
+}
+
+// awkEvalPrint evaluates a simple print statement from an awk action.
+// Supports: print, print $N, print $0, print $NF, print NR, print NF,
+// print with multiple comma-separated arguments, and literal strings.
+func awkEvalPrint(action, line string, fields []string, nr, nf int, sep string) string {
+	action = strings.TrimSpace(action)
+	if action == "" {
+		return line
+	}
+
+	// Handle semicolon-separated statements.
+	if strings.Contains(action, ";") {
+		stmts := strings.Split(action, ";")
+		var parts []string
+		for _, s := range stmts {
+			s = strings.TrimSpace(s)
+			if s == "" {
+				continue
+			}
+			if out := awkEvalPrint(s, line, fields, nr, nf, sep); out != "" {
+				parts = append(parts, out)
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+
+	if !strings.HasPrefix(action, "print") {
+		// Unsupported action — silently skip.
+		return ""
+	}
+
+	printArgs := strings.TrimSpace(action[5:])
+	if printArgs == "" {
+		return line
+	}
+
+	// Parse comma-separated print arguments.
+	tokens := awkSplitPrintArgs(printArgs)
+	var out []string
+	for _, tok := range tokens {
+		tok = strings.TrimSpace(tok)
+		out = append(out, awkResolveValue(tok, line, fields, nr, nf))
+	}
+	return strings.Join(out, " ")
+}
+
+// awkSplitPrintArgs splits print arguments on commas, respecting quoted strings.
+func awkSplitPrintArgs(s string) []string {
+	var args []string
+	var current strings.Builder
+	inQuote := false
+	quoteChar := byte(0)
+
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if inQuote {
+			if ch == quoteChar {
+				inQuote = false
+			}
+			current.WriteByte(ch)
+		} else if ch == '"' {
+			inQuote = true
+			quoteChar = ch
+			current.WriteByte(ch)
+		} else if ch == ',' {
+			args = append(args, current.String())
+			current.Reset()
+		} else {
+			current.WriteByte(ch)
+		}
+	}
+	args = append(args, current.String())
+	return args
+}
+
+// awkResolveValue resolves a single awk value token.
+func awkResolveValue(tok string, line string, fields []string, nr, nf int) string {
+	tok = strings.TrimSpace(tok)
+
+	// Quoted string literal.
+	if strings.HasPrefix(tok, "\"") && strings.HasSuffix(tok, "\"") && len(tok) >= 2 {
+		inner := tok[1 : len(tok)-1]
+		// Process basic awk escape sequences.
+		inner = strings.ReplaceAll(inner, "\\t", "\t")
+		inner = strings.ReplaceAll(inner, "\\n", "\n")
+		inner = strings.ReplaceAll(inner, "\\\\", "\\")
+		return inner
+	}
+
+	switch tok {
+	case "$0":
+		return line
+	case "NR":
+		return strconv.Itoa(nr)
+	case "NF":
+		return strconv.Itoa(nf)
+	case "$NF":
+		if nf > 0 && len(fields) > 0 {
+			return fields[len(fields)-1]
+		}
+		return ""
+	}
+
+	// $N field reference.
+	if strings.HasPrefix(tok, "$") {
+		n, err := strconv.Atoi(tok[1:])
+		if err == nil {
+			if n == 0 {
+				return line
+			}
+			if n >= 1 && n <= len(fields) {
+				return fields[n-1]
+			}
+			return ""
+		}
+	}
+
+	// Bare number — treat as literal.
+	if _, err := strconv.Atoi(tok); err == nil {
+		return tok
+	}
+
+	// Unknown token — return as literal.
+	return tok
 }
