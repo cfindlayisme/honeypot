@@ -1364,14 +1364,13 @@ func cmdWget(args []string, state *ShellState) string {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
-		case a == "-q":
-			quiet = true
 		case a == "-O" && i+1 < len(args):
 			i++
 			outputPath = args[i]
 		case strings.HasPrefix(a, "-O"):
+			// -Ofile or -O- (stdout)
 			outputPath = a[2:]
-		case a == "--no-check-certificate", a == "-nv", a == "--quiet",
+		case a == "--no-check-certificate", a == "--quiet",
 			a == "--no-verbose", a == "-N", a == "--timestamping":
 			// Silently ignored flags.
 			if a == "--quiet" {
@@ -1384,8 +1383,36 @@ func cmdWget(args []string, state *ShellState) string {
 					i++
 				}
 			}
+		case strings.HasPrefix(a, "--"):
+			// Unknown long flags — silently skip.
 		case strings.HasPrefix(a, "-"):
-			// Unknown flags — silently skip.
+			// Parse combined short flags like -qO-, -nv, -qNO-.
+			rest := a[1:]
+			for len(rest) > 0 {
+				ch := rest[0]
+				rest = rest[1:]
+				switch ch {
+				case 'q':
+					quiet = true
+				case 'O':
+					// Everything after O is the filename (e.g., -qO- → "-").
+					if len(rest) > 0 {
+						outputPath = rest
+					} else if i+1 < len(args) {
+						i++
+						outputPath = args[i]
+					}
+					rest = "" // O consumes the rest
+				case 'P':
+					if len(rest) > 0 {
+						rest = "" // consume prefix dir
+					} else if i+1 < len(args) {
+						i++
+					}
+				default:
+					// n, v, N, etc. — silently ignored
+				}
+			}
 		default:
 			rawURL = a
 		}
@@ -1407,7 +1434,8 @@ func cmdWget(args []string, state *ShellState) string {
 	// Perform real download.
 	result := downloadURL(rawURL, wgetUserAgent, remaining)
 
-	// Determine output filename.
+	// Determine output filename and stdout mode.
+	toStdout := outputPath == "-"
 	filename := outputFilename(rawURL)
 	if outputPath != "" && outputPath != "-" {
 		filename = outputPath
@@ -1447,9 +1475,19 @@ func cmdWget(args []string, state *ShellState) string {
 		return translations.T("cmd.fs_full", "wget")
 	}
 
-	// Success — write to virtual FS.
+	// Success — write to virtual FS (even for stdout mode, to capture the payload).
 	if writeErr := writeDownloadToFS(result.body, filename, state); writeErr != "" {
 		return writeErr
+	}
+
+	// stdout mode (-O -): return raw content for piping.
+	if toStdout {
+		if quiet {
+			return string(result.body)
+		}
+		// wget -O - without -q still prints progress to stderr; content goes to stdout.
+		// In our model output == stdout, so return the content.
+		return string(result.body)
 	}
 
 	if quiet {
@@ -1554,13 +1592,12 @@ func cmdCurl(args []string, state *ShellState) string {
 		return fmt.Sprintf("curl: (22) The requested URL returned error: %s", result.statusText)
 	}
 
-	// Determine output filename.
+	// Determine output filename and stdout mode.
+	// curl without -o/-O outputs to stdout (critical for `curl url | sh` pattern).
+	toStdout := !useRemoteName && outputPath == ""
 	filename := outputFilename(rawURL)
 	if outputPath != "" {
 		filename = outputPath
-	} else if !useRemoteName {
-		// curl without -o/-O: still write to file (per user preference).
-		filename = outputFilename(rawURL)
 	}
 
 	// Check budget before writing.
@@ -1568,16 +1605,21 @@ func cmdCurl(args []string, state *ShellState) string {
 		return translations.T("cmd.fs_full", "curl")
 	}
 
-	// Write to virtual FS.
+	// Always write to virtual FS to capture the payload, even in stdout mode.
 	if writeErr := writeDownloadToFS(result.body, filename, state); writeErr != "" {
 		return writeErr
+	}
+
+	// stdout mode: return raw content for piping.
+	if toStdout {
+		return string(result.body)
 	}
 
 	if silent {
 		return ""
 	}
 
-	// Realistic curl progress output.
+	// Realistic curl progress output (only for -o/-O file saves).
 	size := int64(len(result.body))
 	return fmt.Sprintf("  %% Total    %% Received %% Xferd  Average Speed   Time    Time     Time  Current\n"+
 		"                                 Dload  Upload   Total   Spent    Left  Speed\n"+
