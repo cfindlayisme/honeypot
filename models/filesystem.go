@@ -553,8 +553,11 @@ func DiffFS(base, session *FSEntry, outputDir string, maxBytes int64) (*DiffResu
 
 	result.BytesWritten = bytesWritten
 
-	// Clean up the output directory if nothing was actually written to disk.
-	if bytesWritten == 0 {
+	// Clean up the output directory if no files were actually created on disk.
+	// Check the directory contents rather than bytesWritten, since zero-byte
+	// files (e.g., wget/curl placeholders) are legitimate changes.
+	entries, _ := os.ReadDir(outputDir)
+	if len(entries) == 0 {
 		os.RemoveAll(outputDir)
 	}
 
