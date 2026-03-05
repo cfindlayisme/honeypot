@@ -43,4 +43,9 @@ var en = map[string]string{
 	"cmd.stat_no_file":          "cannot stat '%s': No such file or directory",
 	"cmd.fs_full":               "%s: write error: No space left on device",
 	"cmd.rm_root":               "rm: it is dangerous to operate recursively on '/'",
+	"cmd.wget_no_url":            "wget: missing URL\nUsage: wget [OPTION]... [URL]...",
+	"cmd.curl_no_url":            "curl: try 'curl --help' for more information",
+	"cmd.wget_error":             "ERROR %d: %s.",
+	"cmd.download_connect_fail":  "failed: Connection refused.",
+	"cmd.download_dns_fail":      "Resolving failed: Temporary failure in name resolution.",
 }

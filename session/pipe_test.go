@@ -952,14 +952,14 @@ func TestSimulatedLatencyPipelineOverhead(t *testing.T) {
 
 func TestSimulatedLatencyDisabled(t *testing.T) {
 	// DisableLatency is true by default in tests (set by TestMain).
+	// Test with a non-network command — ps normally has 5-20ms delay.
 	s := newState()
 	start := time.Now()
-	// wget normally has 200-800ms delay.
-	Execute("wget http://example.com/test", s)
+	Execute("ps aux", s)
 	elapsed := time.Since(start)
 
 	// With latency disabled, should complete in well under 50ms.
 	if elapsed > 50*time.Millisecond {
-		t.Errorf("wget with latency disabled took %v, expected < 50ms", elapsed)
+		t.Errorf("ps with latency disabled took %v, expected < 50ms", elapsed)
 	}
 }

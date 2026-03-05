@@ -144,8 +144,8 @@ Each command has a randomized execution delay to mimic realistic response times 
 | Text processing | `grep`, `head`, `tail`, `wc`, `sort`, `uniq`, `awk` | 2–8ms |
 | Network info | `ifconfig`, `ip` | 2–10ms |
 | Path search | `whereis`, `which`, `type` | 2–8ms |
-| Network ops | `wget`, `curl` (DNS failure) | 200–800ms |
-| Read-only errors | `mkdir`, `touch`, `rm`, `rmdir`, `mv`, `cp` | 0–1ms |
+| Network ops | `wget`, `curl` (real HTTP download) | 5–20ms + network latency |
+| Filesystem write | `mkdir`, `touch`, `rm`, `rmdir`, `mv`, `cp` | 1–5ms |
 
 Pipeline commands accumulate an additional 1–3ms per stage to simulate pipe IPC overhead. Additionally, roughly 1 in 50 commands receives a 50–150ms scheduling spike to simulate kernel context switches or background daemon activity. The simulated delay is reflected in the `duration_ms` field of session logs.
 
@@ -343,7 +343,7 @@ The diff metadata (lists of created/modified/deleted paths) is also included in 
 | `mkdir [-p]`, `touch` | Create directories/files in virtual FS (per-session, 5MB budget) |
 | `rm [-rf]`, `rmdir` | Remove files/directories in virtual FS (`rm -rf /` refused) |
 | `mv`, `cp [-r]` | Move/copy files in virtual FS |
-| `wget`, `curl` | Fake DNS resolution failure |
+| `wget`, `curl` | Actually downloads content into virtual FS (5MB session budget, `Wget/1.21.3` / `curl/7.88.1` user-agents) |
 | `whereis`, `which`, `type` | Searches bin dirs for command locations dynamically |
 | `grep`, `head`, `tail` | Filter/slice output (work standalone or with pipes) |
 | `wc`, `sort`, `uniq` | Count, sort, deduplicate lines (work standalone or with pipes) |
