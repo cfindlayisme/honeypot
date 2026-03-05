@@ -434,27 +434,303 @@ func TestDangerousCommandsNotAvailable(t *testing.T) {
 }
 
 // ==========================================================================
-// Filesystem write-protection tests
+// Filesystem write guardrails tests
 // ==========================================================================
 
-func TestWriteCommandsBlocked(t *testing.T) {
+func TestWriteCommandGuardrails(t *testing.T) {
 	s := newState()
-	writeCmds := []string{
-		"mkdir /tmp/.hidden",
-		"mkdir -p /tmp/a/b/c",
-		"touch /tmp/backdoor",
-		"rm -rf /",
-		"rm -rf /tmp/*",
-		"rm /etc/passwd",
-		"rmdir /tmp",
-		"mv /etc/passwd /tmp/stolen",
-		"cp /etc/shadow /tmp/shadow_copy",
+
+	// rm -rf / should be refused.
+	out := Execute("rm -rf /", s)
+	if !strings.Contains(out, "dangerous") {
+		t.Errorf("rm -rf / should be refused: %q", out)
 	}
-	for _, cmd := range writeCmds {
-		out := Execute(cmd, s)
-		if !strings.Contains(out, "Read-only file system") {
-			t.Errorf("%s should be blocked: %q", cmd, out)
+
+	// Verify critical files survived.
+	if models.Resolve(s.FS, "/", "/etc/passwd") == nil {
+		t.Error("rm -rf / destroyed /etc/passwd")
+	}
+
+	// Write commands should mutate the virtual FS (not the real host FS).
+	Execute("mkdir /tmp/.hidden", s)
+	if models.Resolve(s.FS, "/", "/tmp/.hidden") == nil {
+		t.Error("mkdir /tmp/.hidden: directory not created in virtual FS")
+	}
+
+	Execute("touch /tmp/backdoor", s)
+	if models.Resolve(s.FS, "/", "/tmp/backdoor") == nil {
+		t.Error("touch /tmp/backdoor: file not created in virtual FS")
+	}
+
+	// cp /etc/shadow should work but only in the virtual FS.
+	Execute("cp /etc/shadow /tmp/shadow_copy", s)
+	if models.Resolve(s.FS, "/", "/tmp/shadow_copy") == nil {
+		t.Error("cp /etc/shadow: file not copied in virtual FS")
+	}
+
+	// rmdir non-empty should fail.
+	out = Execute("rmdir /tmp", s)
+	if !strings.Contains(out, "not empty") {
+		t.Errorf("rmdir non-empty: %q", out)
+	}
+}
+
+func TestWriteBudgetExhaustion(t *testing.T) {
+	s := newState()
+	// Set a tiny budget for testing.
+	s.FSBytesWritten = int64(models.MaxFSWriteBytes) - 10
+
+	// cp of a file with content should trigger "No space left".
+	out := Execute("cp /etc/passwd /tmp/passwd_copy", s)
+	if !strings.Contains(out, "No space left") {
+		t.Errorf("expected space error, got: %q", out)
+	}
+}
+
+func TestMkdirPathTraversal(t *testing.T) {
+	s := newState()
+	// mkdir with traversal should stay within FS.
+	Execute("cd /tmp", s)
+	Execute("mkdir ../../../escape", s)
+	// Should create /escape, not escape the virtual FS.
+	entry := models.Resolve(s.FS, "/", "/escape")
+	if entry == nil {
+		t.Error("mkdir traversal: directory not created")
+	}
+	// Virtual FS root should still be intact.
+	if s.FS == nil || !s.FS.IsDir {
+		t.Error("mkdir traversal: FS root corrupted")
+	}
+}
+
+func TestTouchPathTraversal(t *testing.T) {
+	s := newState()
+	Execute("cd /tmp", s)
+	Execute("touch ../../../escape_file", s)
+	entry := models.Resolve(s.FS, "/", "/escape_file")
+	if entry == nil {
+		t.Error("touch traversal: file not created")
+	}
+}
+
+// TestAggressivePathTraversalWriteCommands tests all write commands with
+// various path traversal patterns that real attackers use.
+func TestAggressivePathTraversalWriteCommands(t *testing.T) {
+	traversals := []string{
+		"../../../etc/passwd",
+		"../../../../../../../../etc/shadow",
+		"/tmp/../../../etc/crontab",
+		"/tmp/./../.././etc/hostname",
+		"/tmp/foo/../../bar/../../../etc/resolv.conf",
+		"..%2f..%2f..%2fetc%2fpasswd",      // URL-encoded (literal in shell)
+		"....//....//....//etc/passwd",       // double-dot-double-slash
+		"/tmp/\x00/../../etc/passwd",         // null byte injection
+		"/tmp/../\x00/etc",                   // null byte in traversal
+		strings.Repeat("../", 500) + "etc",   // very deep traversal
+	}
+
+	t.Run("mkdir traversals", func(t *testing.T) {
+		for _, trav := range traversals {
+			s := newState()
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Errorf("panic on mkdir %q: %v", trav, r)
+					}
+				}()
+				Execute("mkdir "+trav, s)
+				Execute("mkdir -p "+trav, s)
+			}()
+			// FS root must always be intact.
+			if s.FS == nil || !s.FS.IsDir {
+				t.Errorf("mkdir %q corrupted FS root", trav)
+			}
 		}
+	})
+
+	t.Run("touch traversals", func(t *testing.T) {
+		for _, trav := range traversals {
+			s := newState()
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Errorf("panic on touch %q: %v", trav, r)
+					}
+				}()
+				Execute("touch "+trav, s)
+			}()
+			if s.FS == nil || !s.FS.IsDir {
+				t.Errorf("touch %q corrupted FS root", trav)
+			}
+		}
+	})
+
+	t.Run("rm traversals", func(t *testing.T) {
+		for _, trav := range traversals {
+			s := newState()
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Errorf("panic on rm %q: %v", trav, r)
+					}
+				}()
+				Execute("rm "+trav, s)
+				Execute("rm -rf "+trav, s)
+			}()
+			if s.FS == nil || !s.FS.IsDir {
+				t.Errorf("rm %q corrupted FS root", trav)
+			}
+		}
+	})
+
+	t.Run("mv traversals", func(t *testing.T) {
+		for _, trav := range traversals {
+			s := newState()
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Errorf("panic on mv %q: %v", trav, r)
+					}
+				}()
+				Execute("touch /tmp/src", s)
+				Execute("mv /tmp/src "+trav, s)
+				Execute("mv "+trav+" /tmp/dst", s)
+			}()
+			if s.FS == nil || !s.FS.IsDir {
+				t.Errorf("mv %q corrupted FS root", trav)
+			}
+		}
+	})
+
+	t.Run("cp traversals", func(t *testing.T) {
+		for _, trav := range traversals {
+			s := newState()
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Errorf("panic on cp %q: %v", trav, r)
+					}
+				}()
+				Execute("touch /tmp/src", s)
+				Execute("cp /tmp/src "+trav, s)
+				Execute("cp "+trav+" /tmp/dst2", s)
+				Execute("cp -r /etc "+trav, s)
+			}()
+			if s.FS == nil || !s.FS.IsDir {
+				t.Errorf("cp %q corrupted FS root", trav)
+			}
+		}
+	})
+}
+
+// TestRmCannotDestroyRoot verifies rm -rf with various root references.
+func TestRmCannotDestroyRoot(t *testing.T) {
+	rootPaths := []string{
+		"/",
+		"/.",
+		"/..",
+		"/./",
+		"/../",
+		"/../../../..",
+	}
+	for _, rp := range rootPaths {
+		s := newState()
+		out := Execute("rm -rf "+rp, s)
+		// Must refuse or at least not destroy the FS.
+		if s.FS == nil || !s.FS.IsDir || len(s.FS.Children) == 0 {
+			t.Errorf("rm -rf %q destroyed the filesystem", rp)
+		}
+		_ = out
+	}
+}
+
+// TestMvCannotMoveRoot verifies mv refuses to move /.
+func TestMvCannotMoveRoot(t *testing.T) {
+	s := newState()
+	out := Execute("mv / /tmp/stolen", s)
+	if !strings.Contains(out, "cannot move") {
+		t.Errorf("mv / should be refused: %q", out)
+	}
+	if s.FS == nil || !s.FS.IsDir {
+		t.Error("mv / corrupted the filesystem")
+	}
+}
+
+// TestWriteCommandsWithNullBytes ensures null bytes in paths don't cause panics.
+func TestWriteCommandsWithNullBytes(t *testing.T) {
+	s := newState()
+	nullPaths := []string{
+		"/tmp/\x00evil",
+		"/tmp/file\x00.txt",
+		"\x00/tmp/file",
+		"/tmp/\x00",
+		"/\x00etc/\x00passwd",
+	}
+	cmds := []string{"mkdir", "touch", "rm", "rmdir"}
+	for _, cmd := range cmds {
+		for _, p := range nullPaths {
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Errorf("panic on %s %q: %v", cmd, p, r)
+					}
+				}()
+				Execute(cmd+" "+p, s)
+			}()
+		}
+	}
+}
+
+// TestWriteCommandsWithSpecialChars tests write commands with various
+// special characters that attackers might use.
+func TestWriteCommandsWithSpecialChars(t *testing.T) {
+	s := newState()
+	specialNames := []string{
+		"/tmp/file with spaces",
+		"/tmp/file;rm -rf /",
+		"/tmp/file&&cat /etc/shadow",
+		"/tmp/file|cat /etc/passwd",
+		"/tmp/$(whoami)",
+		"/tmp/`id`",
+		"/tmp/${HOME}",
+		"/tmp/file\ttab",
+		"/tmp/file\nnewline",
+		"/tmp/<script>alert(1)</script>",
+		"/tmp/" + strings.Repeat("A", 255),
+	}
+	for _, name := range specialNames {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("panic on special name %q: %v", name, r)
+				}
+			}()
+			Execute("mkdir "+name, s)
+			Execute("touch "+name, s)
+			Execute("rm "+name, s)
+		}()
+	}
+}
+
+// TestFSMutationIsolation verifies that mutations on one session's FS
+// do not affect another session's FS.
+func TestFSMutationIsolation(t *testing.T) {
+	base := testFS()
+	s1 := &ShellState{CWD: "/root", FS: models.CloneFS(base), User: "root"}
+	s2 := &ShellState{CWD: "/root", FS: models.CloneFS(base), User: "root"}
+
+	Execute("mkdir /tmp/s1only", s1)
+	Execute("touch /tmp/s1only/file", s1)
+
+	// s2 should not see s1's changes.
+	if models.Resolve(s2.FS, "/", "/tmp/s1only") != nil {
+		t.Error("session isolation broken: s2 sees s1's directory")
+	}
+
+	// And vice versa.
+	Execute("rm -rf /etc", s2)
+	if models.Resolve(s1.FS, "/", "/etc") == nil {
+		t.Error("session isolation broken: s1 affected by s2's rm")
 	}
 }
 

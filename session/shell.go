@@ -65,10 +65,15 @@ func HandleSession(channel ssh.Channel, requests <-chan *ssh.Request, state *She
 }
 
 // cleanupSession handles orderly teardown: removes the shell process from
-// the process table, logs the disconnect, and closes the channel.
+// the process table, saves the session FS for diffing, logs the disconnect,
+// and closes the channel.
 func cleanupSession(channel ssh.Channel, state *ShellState) {
 	if state.ShellPID > 0 && state.Processes != nil {
 		state.Processes.Remove(state.ShellPID)
+	}
+	// Save the session's FS clone for post-session diffing.
+	if state.SSHSession != nil {
+		state.SSHSession.SessionFS = state.FS
 	}
 	state.SendLog(models.EventDisconnected)
 	channel.Close()

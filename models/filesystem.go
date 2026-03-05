@@ -3,7 +3,9 @@ package models
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -424,4 +426,202 @@ func loadContent(entry *FSEntry, embedFS fs.FS, prefix string) {
 	}
 	entry.Content = string(data)
 	entry.Size = len(entry.Content)
+}
+
+// AddChild adds a child entry to a directory, setting the parent pointer.
+// If the directory's Children map is nil, it is initialized.
+func (d *FSEntry) AddChild(child *FSEntry) {
+	if d.Children == nil {
+		d.Children = make(map[string]*FSEntry)
+	}
+	child.parent = d
+	d.Children[child.Name] = child
+}
+
+// RemoveChild removes a child by name from a directory.
+// Returns true if the child existed and was removed.
+func (d *FSEntry) RemoveChild(name string) bool {
+	if d.Children == nil {
+		return false
+	}
+	if _, ok := d.Children[name]; !ok {
+		return false
+	}
+	delete(d.Children, name)
+	return true
+}
+
+// ResolveParent resolves the parent directory for a given path, returning
+// the parent entry and the base name of the target. Returns nil if the
+// parent directory does not exist.
+func ResolveParent(root *FSEntry, cwd, target string) (*FSEntry, string) {
+	if !strings.HasPrefix(target, "/") {
+		target = path.Join(cwd, target)
+	}
+	target = path.Clean(target)
+	if target == "/" {
+		return root, ""
+	}
+	dir := path.Dir(target)
+	base := path.Base(target)
+	parent := Resolve(root, "/", dir)
+	return parent, base
+}
+
+// MaxFSWriteBytes is the maximum total bytes of file content that can be
+// written to the virtual filesystem during a single session. This prevents
+// memory exhaustion from attackers creating large files.
+const MaxFSWriteBytes = 5 * 1024 * 1024
+
+// DiffResult holds the lists of paths that changed between the base and
+// session filesystems.
+type DiffResult struct {
+	CreatedFiles  []string
+	ModifiedFiles []string
+	DeletedFiles  []string
+	BytesWritten  int64
+}
+
+// DiffFS compares a session filesystem against the base filesystem and
+// writes changed/new files to outputDir. Deleted files are recorded in
+// a __deleted__.txt manifest. Writing stops after maxBytes total bytes
+// have been written to disk. The outputDir is only created if there are
+// actual changes.
+func DiffFS(base, session *FSEntry, outputDir string, maxBytes int64) (*DiffResult, error) {
+	result := &DiffResult{}
+
+	// Collect changes by walking both trees.
+	diffWalk(base, session, "", result)
+
+	// If no changes, return early without creating the output directory.
+	if len(result.CreatedFiles) == 0 && len(result.ModifiedFiles) == 0 && len(result.DeletedFiles) == 0 {
+		return result, nil
+	}
+
+	// Sanitize outputDir to prevent path traversal.
+	outputDir = filepath.Clean(outputDir)
+
+	if err := os.MkdirAll(outputDir, 0750); err != nil {
+		return result, fmt.Errorf("create session dir: %w", err)
+	}
+
+	var bytesWritten int64
+
+	// Write created and modified files.
+	for _, p := range append(result.CreatedFiles, result.ModifiedFiles...) {
+		if bytesWritten >= maxBytes {
+			break
+		}
+		entry := Resolve(session, "/", p)
+		if entry == nil || entry.IsDir {
+			continue
+		}
+		content := entry.Content
+		remaining := maxBytes - bytesWritten
+		if int64(len(content)) > remaining {
+			content = content[:remaining]
+		}
+
+		// Sanitize the file path to prevent directory traversal.
+		cleanPath := filepath.Join(outputDir, filepath.FromSlash(path.Clean("/"+p)))
+		if !strings.HasPrefix(cleanPath, outputDir) {
+			continue
+		}
+
+		dir := filepath.Dir(cleanPath)
+		if err := os.MkdirAll(dir, 0750); err != nil {
+			continue
+		}
+		if err := os.WriteFile(cleanPath, []byte(content), 0640); err != nil {
+			continue
+		}
+		bytesWritten += int64(len(content))
+	}
+
+	// Write deleted files manifest.
+	if len(result.DeletedFiles) > 0 && bytesWritten < maxBytes {
+		manifest := strings.Join(result.DeletedFiles, "\n") + "\n"
+		remaining := maxBytes - bytesWritten
+		if int64(len(manifest)) > remaining {
+			manifest = manifest[:remaining]
+		}
+		manifestPath := filepath.Join(outputDir, "__deleted__.txt")
+		if err := os.WriteFile(manifestPath, []byte(manifest), 0640); err == nil {
+			bytesWritten += int64(len(manifest))
+		}
+	}
+
+	result.BytesWritten = bytesWritten
+
+	// Clean up the output directory if nothing was actually written to disk.
+	if bytesWritten == 0 {
+		os.RemoveAll(outputDir)
+	}
+
+	return result, nil
+}
+
+// diffWalk recursively compares base and session trees, collecting paths
+// of created, modified, and deleted entries.
+func diffWalk(base, session *FSEntry, prefix string, result *DiffResult) {
+	if base == nil && session == nil {
+		return
+	}
+
+	// Check for new entries in session that don't exist in base.
+	if session != nil && session.IsDir {
+		for name, sessionChild := range session.Children {
+			childPath := prefix + "/" + name
+			var baseChild *FSEntry
+			if base != nil && base.Children != nil {
+				baseChild = base.Children[name]
+			}
+			if baseChild == nil {
+				// New entry — collect it and all its descendants.
+				collectAll(sessionChild, childPath, result, true)
+			} else {
+				// Both exist — compare them.
+				if !sessionChild.IsDir && !baseChild.IsDir {
+					if sessionChild.Content != baseChild.Content {
+						result.ModifiedFiles = append(result.ModifiedFiles, childPath)
+					}
+				} else if sessionChild.IsDir && baseChild.IsDir {
+					diffWalk(baseChild, sessionChild, childPath, result)
+				} else {
+					// Type changed (dir→file or file→dir): treat as delete+create.
+					collectAll(baseChild, childPath, result, false)
+					collectAll(sessionChild, childPath, result, true)
+				}
+			}
+		}
+	}
+
+	// Check for deleted entries that exist in base but not in session.
+	if base != nil && base.IsDir {
+		for name, baseChild := range base.Children {
+			childPath := prefix + "/" + name
+			var sessionChild *FSEntry
+			if session != nil && session.Children != nil {
+				sessionChild = session.Children[name]
+			}
+			if sessionChild == nil {
+				collectAll(baseChild, childPath, result, false)
+			}
+		}
+	}
+}
+
+// collectAll adds all files under an entry to either created or deleted lists.
+func collectAll(entry *FSEntry, p string, result *DiffResult, created bool) {
+	if !entry.IsDir {
+		if created {
+			result.CreatedFiles = append(result.CreatedFiles, p)
+		} else {
+			result.DeletedFiles = append(result.DeletedFiles, p)
+		}
+		return
+	}
+	for name, child := range entry.Children {
+		collectAll(child, p+"/"+name, result, created)
+	}
 }

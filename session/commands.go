@@ -26,6 +26,10 @@ type ShellState struct {
 	TTY        string
 	ShellPID   int
 	SSHSession *models.SSHSession
+	// FSBytesWritten tracks the total bytes of file content written to
+	// the virtual filesystem during this session. Write commands check
+	// this against models.MaxFSWriteBytes before creating content.
+	FSBytesWritten int64
 	// StdinPipe holds the output of the previous pipeline stage. It is
 	// empty for the first command in a pipeline and set automatically by
 	// Execute when processing pipes.
@@ -209,13 +213,13 @@ func init() {
 		"wget": {cmdWget, 200 * time.Millisecond, 800 * time.Millisecond},
 		"curl": {cmdCurl, 200 * time.Millisecond, 800 * time.Millisecond},
 
-		// Read-only filesystem errors: 0-1ms
-		"mkdir": {readOnlyCmd, 0, 1 * time.Millisecond},
-		"touch": {readOnlyCmd, 0, 1 * time.Millisecond},
-		"rm":    {readOnlyCmd, 0, 1 * time.Millisecond},
-		"rmdir": {readOnlyCmd, 0, 1 * time.Millisecond},
-		"mv":    {readOnlyCmd, 0, 1 * time.Millisecond},
-		"cp":    {readOnlyCmd, 0, 1 * time.Millisecond},
+		// Filesystem write commands: 1-5ms
+		"mkdir": {cmdMkdir, 1 * time.Millisecond, 5 * time.Millisecond},
+		"touch": {cmdTouch, 1 * time.Millisecond, 5 * time.Millisecond},
+		"rm":    {cmdRm, 1 * time.Millisecond, 5 * time.Millisecond},
+		"rmdir": {cmdRmdir, 1 * time.Millisecond, 5 * time.Millisecond},
+		"mv":    {cmdMv, 1 * time.Millisecond, 5 * time.Millisecond},
+		"cp":    {cmdCp, 1 * time.Millisecond, 5 * time.Millisecond},
 	}
 }
 
@@ -483,8 +487,326 @@ func staticCmd(output string) CommandHandler {
 	}
 }
 
-func readOnlyCmd(args []string, state *ShellState) string {
-	return fmt.Sprintf("-bash: cannot execute: Read-only file system")
+// currentModTime returns a modtime string matching the format used in the FS.
+func currentModTime() string {
+	return time.Now().UTC().Format("Jan  2 15:04")
+}
+
+func cmdMkdir(args []string, state *ShellState) string {
+	mkdirP := false
+	var targets []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			if strings.Contains(a, "p") {
+				mkdirP = true
+			}
+			continue
+		}
+		targets = append(targets, a)
+	}
+	if len(targets) == 0 {
+		return "mkdir: missing operand"
+	}
+
+	var errors []string
+	for _, target := range targets {
+		if mkdirP {
+			if err := mkdirAll(state, target); err != "" {
+				errors = append(errors, err)
+			}
+		} else {
+			parent, base := models.ResolveParent(state.FS, state.CWD, target)
+			if parent == nil || !parent.IsDir {
+				errors = append(errors, translations.T("cmd.mkdir_no_parent", target))
+				continue
+			}
+			if _, exists := parent.Children[base]; exists {
+				errors = append(errors, translations.T("cmd.mkdir_exists", target))
+				continue
+			}
+			parent.AddChild(models.Dir(base, "drwxr-xr-x", currentModTime()))
+		}
+	}
+	return strings.Join(errors, "\n")
+}
+
+// mkdirAll creates a directory and all necessary parents (mkdir -p).
+func mkdirAll(state *ShellState, target string) string {
+	abs := target
+	if !strings.HasPrefix(abs, "/") {
+		abs = path.Join(state.CWD, abs)
+	}
+	abs = path.Clean(abs)
+	if abs == "/" {
+		return ""
+	}
+
+	parts := strings.Split(strings.TrimPrefix(abs, "/"), "/")
+	cur := state.FS
+	for _, p := range parts {
+		if p == "" || p == "." {
+			continue
+		}
+		child, ok := cur.Children[p]
+		if ok {
+			if !child.IsDir {
+				return translations.T("cmd.mkdir_not_dir", target)
+			}
+			cur = child
+		} else {
+			newDir := models.Dir(p, "drwxr-xr-x", currentModTime())
+			cur.AddChild(newDir)
+			cur = newDir
+		}
+	}
+	return ""
+}
+
+func cmdTouch(args []string, state *ShellState) string {
+	var targets []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		targets = append(targets, a)
+	}
+	if len(targets) == 0 {
+		return "touch: missing file operand"
+	}
+
+	var errors []string
+	for _, target := range targets {
+		existing := models.Resolve(state.FS, state.CWD, target)
+		if existing != nil {
+			// File/dir exists — just update modtime.
+			existing.ModTime = currentModTime()
+			continue
+		}
+		parent, base := models.ResolveParent(state.FS, state.CWD, target)
+		if parent == nil || !parent.IsDir {
+			errors = append(errors, fmt.Sprintf("touch: cannot touch '%s': No such file or directory", target))
+			continue
+		}
+		parent.AddChild(models.EmptyFile(base, "-rw-r--r--", currentModTime()))
+	}
+	return strings.Join(errors, "\n")
+}
+
+func cmdRm(args []string, state *ShellState) string {
+	recursive := false
+	force := false
+	var targets []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			if strings.Contains(a, "r") || strings.Contains(a, "R") {
+				recursive = true
+			}
+			if strings.Contains(a, "f") {
+				force = true
+			}
+			continue
+		}
+		targets = append(targets, a)
+	}
+	if len(targets) == 0 {
+		if force {
+			return ""
+		}
+		return "rm: missing operand"
+	}
+
+	var errors []string
+	for _, target := range targets {
+		// Refuse to rm /.
+		cleanTarget := target
+		if !strings.HasPrefix(cleanTarget, "/") {
+			cleanTarget = path.Join(state.CWD, cleanTarget)
+		}
+		cleanTarget = path.Clean(cleanTarget)
+		if cleanTarget == "/" {
+			errors = append(errors, translations.T("cmd.rm_root"))
+			continue
+		}
+
+		entry := models.Resolve(state.FS, state.CWD, target)
+		if entry == nil {
+			if !force {
+				errors = append(errors, translations.T("cmd.rm_no_file", target))
+			}
+			continue
+		}
+		if entry.IsDir && !recursive {
+			errors = append(errors, translations.T("cmd.rm_is_dir", target))
+			continue
+		}
+		parent, base := models.ResolveParent(state.FS, state.CWD, target)
+		if parent != nil {
+			parent.RemoveChild(base)
+		}
+	}
+	return strings.Join(errors, "\n")
+}
+
+func cmdRmdir(args []string, state *ShellState) string {
+	var targets []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		targets = append(targets, a)
+	}
+	if len(targets) == 0 {
+		return "rmdir: missing operand"
+	}
+
+	var errors []string
+	for _, target := range targets {
+		entry := models.Resolve(state.FS, state.CWD, target)
+		if entry == nil {
+			errors = append(errors, translations.T("cmd.rmdir_no_file", target))
+			continue
+		}
+		if !entry.IsDir {
+			errors = append(errors, translations.T("cmd.rmdir_not_dir", target))
+			continue
+		}
+		if len(entry.Children) > 0 {
+			errors = append(errors, translations.T("cmd.rmdir_not_empty", target))
+			continue
+		}
+		parent, base := models.ResolveParent(state.FS, state.CWD, target)
+		if parent != nil {
+			parent.RemoveChild(base)
+		}
+	}
+	return strings.Join(errors, "\n")
+}
+
+func cmdMv(args []string, state *ShellState) string {
+	var targets []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		targets = append(targets, a)
+	}
+	if len(targets) == 0 {
+		return translations.T("cmd.mv_missing_operand")
+	}
+	if len(targets) == 1 {
+		return translations.T("cmd.mv_missing_dest", targets[0])
+	}
+
+	src := targets[0]
+	dst := targets[len(targets)-1]
+
+	srcEntry := models.Resolve(state.FS, state.CWD, src)
+	if srcEntry == nil {
+		return fmt.Sprintf("mv: %s", translations.T("cmd.stat_no_file", src))
+	}
+
+	// Refuse to move root.
+	srcAbs := src
+	if !strings.HasPrefix(srcAbs, "/") {
+		srcAbs = path.Join(state.CWD, srcAbs)
+	}
+	if path.Clean(srcAbs) == "/" {
+		return "mv: cannot move '/'"
+	}
+
+	// Check if destination is an existing directory — move into it.
+	dstEntry := models.Resolve(state.FS, state.CWD, dst)
+	if dstEntry != nil && dstEntry.IsDir {
+		// Move srcEntry into dstEntry.
+		srcParent, srcBase := models.ResolveParent(state.FS, state.CWD, src)
+		if srcParent != nil {
+			srcParent.RemoveChild(srcBase)
+		}
+		dstEntry.AddChild(srcEntry)
+		return ""
+	}
+
+	// Otherwise rename: remove from old parent, add to new parent with new name.
+	srcParent, srcBase := models.ResolveParent(state.FS, state.CWD, src)
+	dstParent, dstBase := models.ResolveParent(state.FS, state.CWD, dst)
+	if dstParent == nil || !dstParent.IsDir {
+		return fmt.Sprintf("mv: cannot move '%s' to '%s': No such file or directory", src, dst)
+	}
+	if srcParent != nil {
+		srcParent.RemoveChild(srcBase)
+	}
+	srcEntry.Name = dstBase
+	dstParent.AddChild(srcEntry)
+	return ""
+}
+
+func cmdCp(args []string, state *ShellState) string {
+	recursive := false
+	var targets []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			if strings.Contains(a, "r") || strings.Contains(a, "R") || strings.Contains(a, "a") {
+				recursive = true
+			}
+			continue
+		}
+		targets = append(targets, a)
+	}
+	if len(targets) == 0 {
+		return translations.T("cmd.cp_missing_operand")
+	}
+	if len(targets) == 1 {
+		return translations.T("cmd.cp_missing_dest", targets[0])
+	}
+
+	src := targets[0]
+	dst := targets[len(targets)-1]
+
+	srcEntry := models.Resolve(state.FS, state.CWD, src)
+	if srcEntry == nil {
+		return fmt.Sprintf("cp: %s", translations.T("cmd.stat_no_file", src))
+	}
+	if srcEntry.IsDir && !recursive {
+		return translations.T("cmd.cp_omit_dir", src)
+	}
+
+	// Check budget.
+	contentSize := int64(estimateFSSize(srcEntry))
+	if state.FSBytesWritten+contentSize > int64(models.MaxFSWriteBytes) {
+		return translations.T("cmd.fs_full", "cp")
+	}
+
+	clone := models.CloneFS(srcEntry)
+
+	dstEntry := models.Resolve(state.FS, state.CWD, dst)
+	if dstEntry != nil && dstEntry.IsDir {
+		// Copy into existing directory.
+		clone.Name = srcEntry.Name
+		dstEntry.AddChild(clone)
+		state.FSBytesWritten += contentSize
+		return ""
+	}
+
+	// Copy to new name.
+	dstParent, dstBase := models.ResolveParent(state.FS, state.CWD, dst)
+	if dstParent == nil || !dstParent.IsDir {
+		return fmt.Sprintf("cp: cannot create regular file '%s': No such file or directory", dst)
+	}
+	clone.Name = dstBase
+	dstParent.AddChild(clone)
+	state.FSBytesWritten += contentSize
+	return ""
+}
+
+// estimateFSSize returns a rough byte estimate for an FSEntry tree.
+func estimateFSSize(e *models.FSEntry) int {
+	size := len(e.Content)
+	if e.IsDir {
+		for _, c := range e.Children {
+			size += estimateFSSize(c)
+		}
+	}
+	return size
 }
 
 // --- Command implementations ---

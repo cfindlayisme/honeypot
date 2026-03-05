@@ -45,6 +45,7 @@ If `config.ini` is not present, defaults are used (SSH on `:2222`, SMTP on `:252
 | `[ssh]` | `host_key_path` | `host_key` | Path to SSH host key (auto-generated if missing) |
 | `[ssh]` | `log_file` | `honeypot.log` | SSH per-command log file (JSON-lines) |
 | `[ssh]` | `session_log_file` | `ssh_sessions.log` | SSH session documents log file (JSON-lines) |
+| `[ssh]` | `session_dir` | `ssh_sessions` | Directory for per-session filesystem diffs |
 | `[ssh]` | `hostname` | `mx1` | Hostname shown in prompt, uname, etc. |
 | `[smtp]` | `enabled` | `true` | Enable/disable SMTP honeypot |
 | `[smtp]` | `listen_addr` | `:2525` | SMTP listen address |
@@ -302,6 +303,31 @@ Each document includes reverse DNS lookup results, the password used for authent
 
 The document also includes a `urls` field containing all unique URLs extracted from the attacker's commands (HTTP, HTTPS, FTP). This makes it easy to identify malware download locations, C2 servers, and other indicators of compromise without parsing individual commands. URLs are deduplicated, capped at 1,000 per session, and individually limited to 2,048 characters.
 
+When filesystem modifications occur during a session, the document also includes:
+- `created_files`: Paths of new files/directories created by the attacker
+- `modified_files`: Paths of existing files whose content was changed
+- `deleted_files`: Paths of files/directories that were removed
+
+## Session Filesystem Diffs
+
+Write commands (`mkdir`, `touch`, `rm`, `mv`, `cp`) operate on the per-session virtual filesystem clone. When a session ends, the modified FS is compared against the base template and any changes are written to disk under `ssh_sessions/<session-id>/`:
+
+```
+ssh_sessions/
+  a1b2c3d4-e5f6-7890-abcd-ef1234567890/
+    tmp/
+      evil.sh          ← file created by attacker
+      .hidden/
+        miner.conf     ← file created by attacker
+    etc/
+      crontab          ← file modified by attacker
+    __deleted__.txt    ← manifest listing deleted paths
+```
+
+This captures the actual file contents attackers try to write (malware scripts, configs, crontabs) without any risk to the host system. The diff output is capped at 5MB per session to prevent disk exhaustion. Only sessions with actual filesystem changes produce output directories.
+
+The diff metadata (lists of created/modified/deleted paths) is also included in the JSON session document for quick querying without inspecting files on disk.
+
 ## Supported SSH Commands
 
 | Command | Behavior |
@@ -314,7 +340,9 @@ The document also includes a `urls` field containing all unique URLs extracted f
 | `ps aux`, `w` | Dynamic process list from per-session process table |
 | `free`, `df` | Memory/disk info |
 | `ifconfig`, `ip addr` | Network config |
-| `mkdir`, `rm`, etc. | Returns "Read-only file system" |
+| `mkdir [-p]`, `touch` | Create directories/files in virtual FS (per-session, 5MB budget) |
+| `rm [-rf]`, `rmdir` | Remove files/directories in virtual FS (`rm -rf /` refused) |
+| `mv`, `cp [-r]` | Move/copy files in virtual FS |
 | `wget`, `curl` | Fake DNS resolution failure |
 | `whereis`, `which`, `type` | Searches bin dirs for command locations dynamically |
 | `grep`, `head`, `tail` | Filter/slice output (work standalone or with pipes) |

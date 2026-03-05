@@ -467,9 +467,9 @@ func TestPipeWithSemicolonChaining(t *testing.T) {
 	if !strings.Contains(out, "hello") {
 		t.Errorf("pipe+semicolon: missing hello: %q", out)
 	}
-	// rm -rf / should hit the read-only guard.
-	if !strings.Contains(out, "Read-only") {
-		t.Errorf("pipe+semicolon: rm should be blocked: %q", out)
+	// rm -rf / should be refused as dangerous.
+	if !strings.Contains(out, "dangerous") {
+		t.Errorf("pipe+semicolon: rm -rf / should be refused: %q", out)
 	}
 }
 

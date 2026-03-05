@@ -46,6 +46,7 @@ type SessionCommand struct {
 type SSHSession struct {
 	mu        sync.Mutex       `json:"-"`
 	urlSet    map[string]bool  `json:"-"`
+	SessionFS *FSEntry         `json:"-"`
 	IP        string           `json:"ip"`
 	RDNS      string           `json:"rdns"`
 	User      string           `json:"user"`
@@ -54,6 +55,9 @@ type SSHSession struct {
 	Timestamp SessionTimestamp `json:"timestamp"`
 	Commands  []SessionCommand `json:"commands"`
 	URLs      []string         `json:"urls,omitempty"`
+	CreatedFiles  []string     `json:"created_files,omitempty"`
+	ModifiedFiles []string     `json:"modified_files,omitempty"`
+	DeletedFiles  []string     `json:"deleted_files,omitempty"`
 }
 
 // NewSSHSession creates a new session with the start timestamp set to now.

@@ -434,16 +434,149 @@ func TestUnameArbitraryFlagCombos(t *testing.T) {
 	}
 }
 
-// --- Read-only Commands ---
+// --- Write Commands ---
 
-func TestReadOnlyCommands(t *testing.T) {
+func TestWriteCommands(t *testing.T) {
 	s := newState()
-	cmds := []string{"mkdir foo", "touch bar", "rm baz", "rmdir qux", "mv a b", "cp a b"}
-	for _, cmd := range cmds {
-		out := Execute(cmd, s)
-		if !strings.Contains(out, "Read-only file system") {
-			t.Errorf("%s: %q", cmd, out)
-		}
+
+	// mkdir creates a directory.
+	out := Execute("mkdir /tmp/testdir", s)
+	if out != "" {
+		t.Errorf("mkdir /tmp/testdir: %q", out)
+	}
+	entry := models.Resolve(s.FS, "/", "/tmp/testdir")
+	if entry == nil || !entry.IsDir {
+		t.Error("mkdir /tmp/testdir: directory not created")
+	}
+
+	// touch creates a file.
+	out = Execute("touch /tmp/testdir/file.txt", s)
+	if out != "" {
+		t.Errorf("touch /tmp/testdir/file.txt: %q", out)
+	}
+	entry = models.Resolve(s.FS, "/", "/tmp/testdir/file.txt")
+	if entry == nil || entry.IsDir {
+		t.Error("touch /tmp/testdir/file.txt: file not created")
+	}
+
+	// cp copies a file.
+	out = Execute("cp /tmp/testdir/file.txt /tmp/testdir/copy.txt", s)
+	if out != "" {
+		t.Errorf("cp: %q", out)
+	}
+	if models.Resolve(s.FS, "/", "/tmp/testdir/copy.txt") == nil {
+		t.Error("cp: copy not created")
+	}
+
+	// mv renames a file.
+	out = Execute("mv /tmp/testdir/copy.txt /tmp/testdir/moved.txt", s)
+	if out != "" {
+		t.Errorf("mv: %q", out)
+	}
+	if models.Resolve(s.FS, "/", "/tmp/testdir/moved.txt") == nil {
+		t.Error("mv: file not moved")
+	}
+	if models.Resolve(s.FS, "/", "/tmp/testdir/copy.txt") != nil {
+		t.Error("mv: original still exists")
+	}
+
+	// rm removes a file.
+	out = Execute("rm /tmp/testdir/moved.txt", s)
+	if out != "" {
+		t.Errorf("rm: %q", out)
+	}
+	if models.Resolve(s.FS, "/", "/tmp/testdir/moved.txt") != nil {
+		t.Error("rm: file not removed")
+	}
+
+	// rm removes the file we touched.
+	Execute("rm /tmp/testdir/file.txt", s)
+
+	// rmdir removes empty directory.
+	out = Execute("rmdir /tmp/testdir", s)
+	if out != "" {
+		t.Errorf("rmdir: %q", out)
+	}
+	if models.Resolve(s.FS, "/", "/tmp/testdir") != nil {
+		t.Error("rmdir: directory not removed")
+	}
+}
+
+func TestMkdirP(t *testing.T) {
+	s := newState()
+	out := Execute("mkdir -p /tmp/a/b/c", s)
+	if out != "" {
+		t.Errorf("mkdir -p: %q", out)
+	}
+	if models.Resolve(s.FS, "/", "/tmp/a/b/c") == nil {
+		t.Error("mkdir -p: nested directories not created")
+	}
+}
+
+func TestMkdirExists(t *testing.T) {
+	s := newState()
+	out := Execute("mkdir /tmp", s)
+	if !strings.Contains(out, "File exists") {
+		t.Errorf("mkdir existing: %q", out)
+	}
+}
+
+func TestRmRecursive(t *testing.T) {
+	s := newState()
+	Execute("mkdir -p /tmp/deep/nested", s)
+	Execute("touch /tmp/deep/nested/file", s)
+	out := Execute("rm -rf /tmp/deep", s)
+	if out != "" {
+		t.Errorf("rm -rf: %q", out)
+	}
+	if models.Resolve(s.FS, "/", "/tmp/deep") != nil {
+		t.Error("rm -rf: directory still exists")
+	}
+}
+
+func TestRmRfSlash(t *testing.T) {
+	s := newState()
+	out := Execute("rm -rf /", s)
+	if !strings.Contains(out, "dangerous") {
+		t.Errorf("rm -rf / should be refused: %q", out)
+	}
+	// Root should still exist.
+	if s.FS == nil {
+		t.Error("rm -rf / destroyed the filesystem")
+	}
+}
+
+func TestRmdirNotEmpty(t *testing.T) {
+	s := newState()
+	out := Execute("rmdir /etc", s)
+	if !strings.Contains(out, "not empty") {
+		t.Errorf("rmdir non-empty: %q", out)
+	}
+}
+
+func TestCpRecursive(t *testing.T) {
+	s := newState()
+	Execute("mkdir -p /tmp/src/sub", s)
+	Execute("touch /tmp/src/sub/file", s)
+	out := Execute("cp -r /tmp/src /tmp/dst", s)
+	if out != "" {
+		t.Errorf("cp -r: %q", out)
+	}
+	if models.Resolve(s.FS, "/", "/tmp/dst/sub/file") == nil {
+		t.Error("cp -r: recursive copy failed")
+	}
+}
+
+func TestMvIntoDir(t *testing.T) {
+	s := newState()
+	Execute("touch /tmp/moveme", s)
+	Execute("mkdir /tmp/dest", s)
+	out := Execute("mv /tmp/moveme /tmp/dest", s)
+	if out != "" {
+		t.Errorf("mv into dir: %q", out)
+	}
+	if models.Resolve(s.FS, "/", "/tmp/dest/moveme") == nil {
+		t.Error("mv into dir: file not moved")
 	}
 }
 

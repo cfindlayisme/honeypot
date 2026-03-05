@@ -6,3 +6,5 @@ host_key.pub
 config.ini
 smtp.log
 mail/
+ssh_sessions
+ssh_sessions.log

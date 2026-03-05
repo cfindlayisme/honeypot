@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"log"
 	"net"
+	"path/filepath"
 	"sync"
 
 	"honeypot/models"
@@ -21,6 +22,7 @@ type Server struct {
 	logger        *models.Logger
 	sessionLogger *models.SessionLogger
 	hostname      string
+	sessionDir    string
 	embedFS       fs.FS
 	// baseFS is the template filesystem built once at startup.
 	// Each session gets a deep clone via models.CloneFS.
@@ -33,11 +35,12 @@ type Server struct {
 }
 
 // NewServer creates a new SSH honeypot server.
-func NewServer(hostKey ssh.Signer, logger *models.Logger, sessionLogger *models.SessionLogger, hostname string, embedFS fs.FS) *Server {
+func NewServer(hostKey ssh.Signer, logger *models.Logger, sessionLogger *models.SessionLogger, hostname, sessionDir string, embedFS fs.FS) *Server {
 	s := &Server{
 		logger:        logger,
 		sessionLogger: sessionLogger,
 		hostname:      hostname,
+		sessionDir:    sessionDir,
 		embedFS:       embedFS,
 		baseFS:        models.BuildFS(embedFS),
 	}
@@ -152,6 +155,21 @@ func (s *Server) HandleConnection(tcpConn net.Conn) {
 	// All channels have closed — finalize and persist the session document.
 	// Only log sessions that had at least one command (skip probes/immediate disconnects).
 	sshSession.Finalize()
+
+	// Diff the session FS against the base FS and write changed files to disk.
+	if sshSession.SessionFS != nil && s.sessionDir != "" {
+		outputDir := filepath.Join(s.sessionDir, sessionID)
+		result, err := models.DiffFS(s.baseFS, sshSession.SessionFS, outputDir, int64(models.MaxFSWriteBytes))
+		if err != nil {
+			log.Println(translations.T("server.session_diff_error", err))
+		}
+		if result != nil {
+			sshSession.CreatedFiles = result.CreatedFiles
+			sshSession.ModifiedFiles = result.ModifiedFiles
+			sshSession.DeletedFiles = result.DeletedFiles
+		}
+	}
+
 	if s.sessionLogger != nil && len(sshSession.Commands) > 0 {
 		if err := s.sessionLogger.LogSession(sshSession); err != nil {
 			log.Println(translations.T("server.session_log_error", err))

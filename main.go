@@ -37,7 +37,7 @@ func main() {
 		log.Fatal(translations.T("main.hostkey_error", err))
 	}
 
-	server := networking.NewServer(hostKey, sshLogger, sessionLogger, cfg.SSH.Hostname, rootFS)
+	server := networking.NewServer(hostKey, sshLogger, sessionLogger, cfg.SSH.Hostname, cfg.SSH.SessionDir, rootFS)
 
 	sshLogger.Log(nil, "", "", models.EventServerStarted)
 	log.Println(translations.T("main.ssh_started", cfg.SSH.ListenAddr))
