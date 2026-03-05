@@ -37,7 +37,7 @@ func main() {
 		log.Fatal(translations.T("main.hostkey_error", err))
 	}
 
-	server := networking.NewServer(hostKey, sshLogger, sessionLogger, cfg.SSH.Hostname, cfg.SSH.SessionDir, rootFS)
+	server := networking.NewServer(hostKey, sshLogger, sessionLogger, cfg.SSH.Hostname, cfg.SSH.SessionDir, cfg.SSH.DownloadDir, rootFS)
 
 	sshLogger.Log(nil, "", "", models.EventServerStarted)
 	log.Println(translations.T("main.ssh_started", cfg.SSH.ListenAddr))
@@ -67,6 +67,9 @@ func main() {
 	go func() {
 		<-sigCh
 		log.Println(translations.T("main.shutting_down"))
+
+		// Wait for pending post-session downloads to finish.
+		server.Shutdown()
 
 		sshLogger.Log(nil, "", "", models.EventServerStopped)
 		if smtpLogger != nil {

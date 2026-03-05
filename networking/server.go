@@ -23,10 +23,14 @@ type Server struct {
 	sessionLogger *models.SessionLogger
 	hostname      string
 	sessionDir    string
+	downloadDir   string
 	embedFS       fs.FS
 	// baseFS is the template filesystem built once at startup.
 	// Each session gets a deep clone via models.CloneFS.
 	baseFS *models.FSEntry
+
+	// dlManager handles delayed post-session URL downloads.
+	dlManager *DownloadManager
 
 	// acceptedPasswords stores passwords from successful PasswordCallback
 	// invocations, keyed by remote address. Entries are consumed in
@@ -35,14 +39,16 @@ type Server struct {
 }
 
 // NewServer creates a new SSH honeypot server.
-func NewServer(hostKey ssh.Signer, logger *models.Logger, sessionLogger *models.SessionLogger, hostname, sessionDir string, embedFS fs.FS) *Server {
+func NewServer(hostKey ssh.Signer, logger *models.Logger, sessionLogger *models.SessionLogger, hostname, sessionDir, downloadDir string, embedFS fs.FS) *Server {
 	s := &Server{
 		logger:        logger,
 		sessionLogger: sessionLogger,
 		hostname:      hostname,
 		sessionDir:    sessionDir,
+		downloadDir:   downloadDir,
 		embedFS:       embedFS,
 		baseFS:        models.BuildFS(embedFS),
+		dlManager:     NewDownloadManager(),
 	}
 
 	config := &ssh.ServerConfig{
@@ -170,11 +176,23 @@ func (s *Server) HandleConnection(tcpConn net.Conn) {
 		}
 	}
 
+	// Schedule post-session URL downloads.
+	if len(sshSession.URLs) > 0 && s.downloadDir != "" {
+		dlDir := filepath.Join(s.downloadDir, sessionID)
+		s.dlManager.ScheduleDownloads(sshSession.URLs, dlDir)
+	}
+
 	if s.sessionLogger != nil && len(sshSession.Commands) > 0 {
 		if err := s.sessionLogger.LogSession(sshSession); err != nil {
 			log.Println(translations.T("server.session_log_error", err))
 		}
 	}
+}
+
+// Shutdown waits for all pending post-session downloads to complete.
+func (s *Server) Shutdown() {
+	log.Println(translations.T("download.shutdown_wait"))
+	s.dlManager.Shutdown()
 }
 
 // drainLogs reads log entries from a session's channel and writes them

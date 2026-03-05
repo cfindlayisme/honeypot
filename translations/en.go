@@ -48,4 +48,9 @@ var en = map[string]string{
 	"cmd.wget_error":             "ERROR %d: %s.",
 	"cmd.download_connect_fail":  "failed: Connection refused.",
 	"cmd.download_dns_fail":      "Resolving failed: Temporary failure in name resolution.",
+	"download.scheduled":         "scheduled download of %d URLs in %s to %s",
+	"download.timeout":           "download timeout reached for %s",
+	"download.dir_error":         "failed to create download dir: %v",
+	"download.write_error":       "failed to write download %s: %v",
+	"download.shutdown_wait":     "waiting for pending downloads to finish...",
 }

@@ -14,6 +14,7 @@ type SSHConfig struct {
 	LogFile        string
 	SessionLogFile string
 	SessionDir     string
+	DownloadDir    string
 	Hostname       string
 }
 
@@ -41,6 +42,7 @@ func DefaultConfig() *Config {
 			LogFile:        "honeypot.log",
 			SessionLogFile: "ssh_sessions.log",
 			SessionDir:     "ssh_sessions",
+			DownloadDir:    "ssh_downloads",
 			Hostname:       "mx1",
 		},
 		SMTP: SMTPConfig{
@@ -127,6 +129,8 @@ func (c *Config) set(section, key, value string) error {
 			c.SSH.SessionLogFile = value
 		case "session_dir":
 			c.SSH.SessionDir = value
+		case "download_dir":
+			c.SSH.DownloadDir = value
 		case "hostname":
 			if len(value) > 253 {
 				return fmt.Errorf("hostname too long (max 253 chars)")

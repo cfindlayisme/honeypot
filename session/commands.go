@@ -1,11 +1,7 @@
 package session
 
 import (
-	"crypto/tls"
 	"fmt"
-	"io"
-	"net"
-	"net/http"
 	"net/url"
 	"path"
 	"sort"
@@ -217,8 +213,8 @@ func init() {
 		"type":    {cmdType, 2 * time.Millisecond, 8 * time.Millisecond},
 
 		// Network ops (real HTTP download): 5-20ms added after network latency
-		"wget": {cmdWget, 5 * time.Millisecond, 20 * time.Millisecond},
-		"curl": {cmdCurl, 5 * time.Millisecond, 20 * time.Millisecond},
+		"wget": {cmdWget, 200 * time.Millisecond, 800 * time.Millisecond},
+		"curl": {cmdCurl, 200 * time.Millisecond, 800 * time.Millisecond},
 
 		// Filesystem write commands: 1-5ms
 		"mkdir": {cmdMkdir, 1 * time.Millisecond, 5 * time.Millisecond},
@@ -1209,87 +1205,10 @@ func cmdType(args []string, state *ShellState) string {
 	return strings.Join(results, "\n")
 }
 
-// DownloadTimeout is the maximum duration for an HTTP download.
-const DownloadTimeout = 10 * time.Second
-
-// wgetUserAgent matches the wget version shipped with Debian 12.
-const wgetUserAgent = "Wget/1.21.3"
-
-// curlUserAgent matches the curl version shipped with Debian 12.
-const curlUserAgent = "curl/7.88.1"
-
-// downloadResult holds the outcome of an HTTP download.
-type downloadResult struct {
-	body       []byte
-	statusCode int
-	statusText string
-	resolvedIP string
-	contentLen int64
-	err        error
-}
-
-// downloadURL performs an HTTP GET with security limits.
-// maxBytes caps the response body to prevent memory exhaustion.
-func downloadURL(rawURL, userAgent string, maxBytes int64) *downloadResult {
-	result := &downloadResult{}
-
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		result.err = err
-		return result
-	}
-	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		result.err = fmt.Errorf("unsupported protocol scheme %q", parsed.Scheme)
-		return result
-	}
-
-	// Resolve the hostname to show a realistic IP in output.
-	host := parsed.Hostname()
-	ips, err := net.LookupHost(host)
-	if err != nil {
-		result.err = err
-		return result
-	}
-	if len(ips) > 0 {
-		result.resolvedIP = ips[0]
-	}
-
-	client := &http.Client{
-		Timeout: DownloadTimeout,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		},
-	}
-
-	req, err := http.NewRequest("GET", rawURL, nil)
-	if err != nil {
-		result.err = err
-		return result
-	}
-	req.Header.Set("User-Agent", userAgent)
-
-	resp, err := client.Do(req)
-	if err != nil {
-		result.err = err
-		return result
-	}
-	defer resp.Body.Close()
-
-	result.statusCode = resp.StatusCode
-	result.statusText = resp.Status
-	result.contentLen = resp.ContentLength
-
-	// Read body up to maxBytes + 1 to detect overflow.
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
-	if err != nil {
-		result.err = err
-		return result
-	}
-	if int64(len(body)) > maxBytes {
-		body = body[:maxBytes]
-	}
-	result.body = body
-	return result
+// fakeDownloadIP returns a random RFC5737 documentation IP (192.0.2.x)
+// for use in fake wget/curl output.
+func fakeDownloadIP() string {
+	return fmt.Sprintf("192.0.2.%d", rand.IntN(254)+1)
 }
 
 // outputFilename derives a filename from a URL path.
@@ -1306,22 +1225,17 @@ func outputFilename(rawURL string) string {
 	return base
 }
 
-// writeDownloadToFS writes downloaded content to the virtual filesystem.
-// Returns an error message if the write fails, or empty string on success.
-func writeDownloadToFS(content []byte, filePath string, state *ShellState) string {
-	contentSize := int64(len(content))
-	if state.FSBytesWritten+contentSize > int64(models.MaxFSWriteBytes) {
-		return translations.T("cmd.fs_full", "wget")
+// writePlaceholderToFS writes a zero-byte placeholder file to the virtual
+// filesystem so that ls shows the file the attacker "downloaded".
+func writePlaceholderToFS(filePath string, state *ShellState) {
+	if !strings.HasPrefix(filePath, "/") {
+		filePath = path.Join(state.CWD, filePath)
 	}
+	filePath = path.Clean(filePath)
 
 	parent, base := models.ResolveParent(state.FS, state.CWD, filePath)
-	if parent == nil || !parent.IsDir {
-		return fmt.Sprintf("No such file or directory: '%s'", filePath)
-	}
-
-	// Overwrite if file already exists.
-	if existing, ok := parent.Children[base]; ok && !existing.IsDir {
-		parent.RemoveChild(base)
+	if parent == nil || base == "" {
+		return
 	}
 
 	parent.AddChild(&models.FSEntry{
@@ -1329,26 +1243,10 @@ func writeDownloadToFS(content []byte, filePath string, state *ShellState) strin
 		Perm:    "-rw-r--r--",
 		Owner:   "root",
 		Group:   "root",
-		Content: string(content),
-		Size:    len(content),
+		Content: "",
+		Size:    0,
 		ModTime: currentModTime(),
 	})
-	state.FSBytesWritten += contentSize
-	return ""
-}
-
-// formatSize returns a human-readable size string like wget/curl produce.
-func formatSize(n int64) string {
-	switch {
-	case n < 1024:
-		return fmt.Sprintf("%d", n)
-	case n < 1024*1024:
-		return fmt.Sprintf("%.1fK", float64(n)/1024)
-	case n < 1024*1024*1024:
-		return fmt.Sprintf("%.1fM", float64(n)/(1024*1024))
-	default:
-		return fmt.Sprintf("%.1fG", float64(n)/(1024*1024*1024))
-	}
 }
 
 func cmdWget(args []string, state *ShellState) string {
@@ -1368,16 +1266,13 @@ func cmdWget(args []string, state *ShellState) string {
 			i++
 			outputPath = args[i]
 		case strings.HasPrefix(a, "-O"):
-			// -Ofile or -O- (stdout)
 			outputPath = a[2:]
 		case a == "--no-check-certificate", a == "--quiet",
 			a == "--no-verbose", a == "-N", a == "--timestamping":
-			// Silently ignored flags.
 			if a == "--quiet" {
 				quiet = true
 			}
 		case strings.HasPrefix(a, "-P") || strings.HasPrefix(a, "--directory-prefix"):
-			// Ignore directory prefix flag (and its value if separate).
 			if a == "-P" || a == "--directory-prefix" {
 				if i+1 < len(args) {
 					i++
@@ -1395,17 +1290,16 @@ func cmdWget(args []string, state *ShellState) string {
 				case 'q':
 					quiet = true
 				case 'O':
-					// Everything after O is the filename (e.g., -qO- → "-").
 					if len(rest) > 0 {
 						outputPath = rest
 					} else if i+1 < len(args) {
 						i++
 						outputPath = args[i]
 					}
-					rest = "" // O consumes the rest
+					rest = ""
 				case 'P':
 					if len(rest) > 0 {
-						rest = "" // consume prefix dir
+						rest = ""
 					} else if i+1 < len(args) {
 						i++
 					}
@@ -1422,80 +1316,38 @@ func cmdWget(args []string, state *ShellState) string {
 		return translations.T("cmd.wget_no_url")
 	}
 
-	ts := time.Now().UTC().Format("2006-01-02 15:04:05")
-
-	// Determine remaining budget.
-	remaining := int64(models.MaxFSWriteBytes) - state.FSBytesWritten
-	if remaining <= 0 {
-		return fmt.Sprintf("--%s--  %s\n%s", ts, rawURL,
-			translations.T("cmd.fs_full", "wget"))
-	}
-
-	// Perform real download.
-	result := downloadURL(rawURL, wgetUserAgent, remaining)
-
-	// Determine output filename and stdout mode.
-	toStdout := outputPath == "-"
-	filename := outputFilename(rawURL)
-	if outputPath != "" && outputPath != "-" {
-		filename = outputPath
-	}
-
-	// Parse host for output.
+	// Parse URL for output.
 	parsed, _ := url.Parse(rawURL)
 	host := ""
 	if parsed != nil {
 		host = parsed.Hostname()
 	}
 
-	if result.err != nil {
-		// Connection/DNS failure.
-		return fmt.Sprintf("--%s--  %s\nResolving %s (%s)... %s\nwget: unable to resolve host address '%s'",
-			ts, rawURL, host, host,
-			translations.T("cmd.download_dns_fail"), host)
+	ts := time.Now().UTC().Format("2006-01-02 15:04:05")
+	fakeIP := fakeDownloadIP()
+
+	// stdout mode (-O -): return empty string (no real content to pipe).
+	toStdout := outputPath == "-"
+
+	// Determine output filename.
+	filename := outputFilename(rawURL)
+	if outputPath != "" && !toStdout {
+		filename = outputPath
 	}
 
-	if result.statusCode < 200 || result.statusCode >= 300 {
-		// HTTP error.
-		var lines []string
-		lines = append(lines, fmt.Sprintf("--%s--  %s", ts, rawURL))
-		lines = append(lines, fmt.Sprintf("Resolving %s (%s)... %s", host, host, result.resolvedIP))
-		port := "80"
-		if parsed != nil && parsed.Scheme == "https" {
-			port = "443"
-		}
-		lines = append(lines, fmt.Sprintf("Connecting to %s (%s)|%s|:%s... connected.", host, host, result.resolvedIP, port))
-		lines = append(lines, fmt.Sprintf("HTTP request sent, awaiting response... %s", result.statusText))
-		lines = append(lines, fmt.Sprintf("%s", translations.T("cmd.wget_error", result.statusCode, http.StatusText(result.statusCode))))
-		return strings.Join(lines, "\n")
-	}
+	// Write zero-byte placeholder to virtual FS.
+	writePlaceholderToFS(filename, state)
 
-	// Check budget before writing.
-	if state.FSBytesWritten+int64(len(result.body)) > int64(models.MaxFSWriteBytes) {
-		return translations.T("cmd.fs_full", "wget")
-	}
-
-	// Success — write to virtual FS (even for stdout mode, to capture the payload).
-	if writeErr := writeDownloadToFS(result.body, filename, state); writeErr != "" {
-		return writeErr
-	}
-
-	// stdout mode (-O -): return raw content for piping.
 	if toStdout {
-		if quiet {
-			return string(result.body)
-		}
-		// wget -O - without -q still prints progress to stderr; content goes to stdout.
-		// In our model output == stdout, so return the content.
-		return string(result.body)
+		// Nothing to output — we didn't actually download.
+		return ""
 	}
 
 	if quiet {
 		return ""
 	}
 
-	// Build realistic wget success output.
-	size := int64(len(result.body))
+	// Build fake realistic wget output.
 	port := "80"
 	if parsed != nil && parsed.Scheme == "https" {
 		port = "443"
@@ -1503,13 +1355,13 @@ func cmdWget(args []string, state *ShellState) string {
 
 	var lines []string
 	lines = append(lines, fmt.Sprintf("--%s--  %s", ts, rawURL))
-	lines = append(lines, fmt.Sprintf("Resolving %s (%s)... %s", host, host, result.resolvedIP))
-	lines = append(lines, fmt.Sprintf("Connecting to %s (%s)|%s|:%s... connected.", host, host, result.resolvedIP, port))
-	lines = append(lines, fmt.Sprintf("HTTP request sent, awaiting response... %s", result.statusText))
-	lines = append(lines, fmt.Sprintf("Length: %d (%s) [application/octet-stream]", size, formatSize(size)))
+	lines = append(lines, fmt.Sprintf("Resolving %s (%s)... %s", host, host, fakeIP))
+	lines = append(lines, fmt.Sprintf("Connecting to %s (%s)|%s|:%s... connected.", host, host, fakeIP, port))
+	lines = append(lines, "HTTP request sent, awaiting response... 200 OK")
+	lines = append(lines, fmt.Sprintf("Length: 0 [application/octet-stream]"))
 	lines = append(lines, fmt.Sprintf("Saving to: '%s'", path.Base(filename)))
 	lines = append(lines, "")
-	lines = append(lines, fmt.Sprintf("     '%s' saved [%d/%d]", path.Base(filename), size, size))
+	lines = append(lines, fmt.Sprintf("     '%s' saved [0/0]", path.Base(filename)))
 	return strings.Join(lines, "\n")
 }
 
@@ -1563,68 +1415,31 @@ func cmdCurl(args []string, state *ShellState) string {
 		return translations.T("cmd.curl_no_url")
 	}
 
-	// Determine remaining budget.
-	remaining := int64(models.MaxFSWriteBytes) - state.FSBytesWritten
-	if remaining <= 0 {
-		return translations.T("cmd.fs_full", "curl")
-	}
-
-	// Perform real download.
-	result := downloadURL(rawURL, curlUserAgent, remaining)
-
-	parsed, _ := url.Parse(rawURL)
-	host := ""
-	if parsed != nil {
-		host = parsed.Hostname()
-	}
-
-	if result.err != nil {
-		if failSilent {
-			return ""
-		}
-		return fmt.Sprintf("curl: (6) Could not resolve host: %s", host)
-	}
-
-	if result.statusCode < 200 || result.statusCode >= 300 {
-		if failSilent {
-			return ""
-		}
-		return fmt.Sprintf("curl: (22) The requested URL returned error: %s", result.statusText)
-	}
-
-	// Determine output filename and stdout mode.
-	// curl without -o/-O outputs to stdout (critical for `curl url | sh` pattern).
+	// stdout mode: curl without -o/-O outputs to stdout.
 	toStdout := !useRemoteName && outputPath == ""
+
+	// Determine output filename.
 	filename := outputFilename(rawURL)
 	if outputPath != "" {
 		filename = outputPath
 	}
 
-	// Check budget before writing.
-	if state.FSBytesWritten+int64(len(result.body)) > int64(models.MaxFSWriteBytes) {
-		return translations.T("cmd.fs_full", "curl")
-	}
+	// Write zero-byte placeholder to virtual FS.
+	writePlaceholderToFS(filename, state)
 
-	// Always write to virtual FS to capture the payload, even in stdout mode.
-	if writeErr := writeDownloadToFS(result.body, filename, state); writeErr != "" {
-		return writeErr
-	}
-
-	// stdout mode: return raw content for piping.
-	if toStdout {
-		return string(result.body)
-	}
-
-	if silent {
+	if toStdout || (silent && !failSilent) {
+		// stdout mode or silent: return empty (no real content).
 		return ""
 	}
 
-	// Realistic curl progress output (only for -o/-O file saves).
-	size := int64(len(result.body))
+	if failSilent {
+		return ""
+	}
+
+	// Realistic curl progress output for -o/-O file saves.
 	return fmt.Sprintf("  %% Total    %% Received %% Xferd  Average Speed   Time    Time     Time  Current\n"+
 		"                                 Dload  Upload   Total   Spent    Left  Speed\n"+
-		"100 %5s  100 %5s    0     0  %5s      0 --:--:-- --:--:-- --:--:-- %5s",
-		formatSize(size), formatSize(size), formatSize(size), formatSize(size))
+		"100     0  100     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0")
 }
 
 // --- Pipe-aware command implementations ---
