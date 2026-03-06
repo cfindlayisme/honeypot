@@ -9,10 +9,21 @@ on:
 permissions:
   contents: write
 
+env:
+  PACKAGE_DEPENDS: systemd
+  PACKAGE_DESCRIPTION: |
+    A lightweight SSH honeypot that emulates a Raspberry Pi 4 running
+    Debian 12 (Bookworm). Accepts root/root credentials and logs all
+    attacker activity as JSON-lines.
+  BUILD_TARGETS: "linux/amd64 linux/arm64"
+  INSTALL_DIR: /usr/sbin
+
 jobs:
   release:
     if: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
+    env:
+      REPO_NAME: ${{ github.event.repository.name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -24,25 +35,20 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Generate version
-        id: version
+      - name: Generate version and changelog
+        id: meta
         run: |
           VERSION=$(date -u +%Y.%m.%d.%H%M)
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "Version: ${VERSION}"
 
-      - name: Get commit messages since last tag
-        id: changelog
-        run: |
           LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
           if [ -z "$LAST_TAG" ]; then
             MESSAGES=$(git log --pretty=format:"- %s" HEAD)
           else
             MESSAGES=$(git log --pretty=format:"- %s" "${LAST_TAG}..HEAD")
           fi
-          # Use delimiter for multiline output
           {
-            echo "messages<<CHANGELOG_EOF"
+            echo "changelog<<CHANGELOG_EOF"
             echo "$MESSAGES"
             echo "CHANGELOG_EOF"
           } >> "$GITHUB_OUTPUT"
@@ -50,108 +56,99 @@ jobs:
       - name: Build binaries
         run: |
           mkdir -p dist
-          GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o dist/honeypot-linux-amd64 .
-          GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o dist/honeypot-linux-arm64 .
+          for TARGET in $BUILD_TARGETS; do
+            OS="${TARGET%/*}"
+            ARCH="${TARGET#*/}"
+            GOOS="$OS" GOARCH="$ARCH" go build -ldflags="-s -w" \
+              -o "dist/${REPO_NAME}-${OS}-${ARCH}" .
+          done
 
       - name: Build deb packages
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
+          VERSION="${{ steps.meta.outputs.version }}"
+          CONFIG_DIR="/var/lib/${REPO_NAME}"
 
-          for ARCH in amd64 arm64; do
-            PKG_DIR="dist/honeypot_${VERSION}_${ARCH}"
-            mkdir -p "${PKG_DIR}/DEBIAN"
-            mkdir -p "${PKG_DIR}/usr/sbin"
-            mkdir -p "${PKG_DIR}/lib/systemd/system"
+          for TARGET in $BUILD_TARGETS; do
+            OS="${TARGET%/*}"
+            ARCH="${TARGET#*/}"
+            PKG_DIR="dist/${REPO_NAME}_${VERSION}_${ARCH}"
 
-            # Control file
+            mkdir -p "${PKG_DIR}/DEBIAN" \
+                     "${PKG_DIR}${INSTALL_DIR}" \
+                     "${PKG_DIR}/lib/systemd/system" \
+                     "${PKG_DIR}${CONFIG_DIR}"
+
             cat > "${PKG_DIR}/DEBIAN/control" <<EOF
-          Package: honeypot
+          Package: ${REPO_NAME}
           Version: ${VERSION}
           Section: net
           Priority: optional
           Architecture: ${ARCH}
-          Depends: systemd
-          Maintainer: cfindlayisme
-          Description: SSH Honeypot
-           A lightweight SSH honeypot that emulates a Raspberry Pi 4 running
-           Debian 12 (Bookworm). Accepts root/root credentials and logs all
-           attacker activity as JSON-lines.
+          Depends: ${PACKAGE_DEPENDS}
+          Maintainer: ${{ github.repository_owner }}
+          Description: ${{ github.event.repository.description }}
+           ${PACKAGE_DESCRIPTION}
           EOF
 
-            # Install binary
-            cp "dist/honeypot-linux-${ARCH}" "${PKG_DIR}/usr/sbin/honeypot"
-            chmod 755 "${PKG_DIR}/usr/sbin/honeypot"
+            cp "dist/${REPO_NAME}-${OS}-${ARCH}" "${PKG_DIR}${INSTALL_DIR}/${REPO_NAME}"
+            chmod 755 "${PKG_DIR}${INSTALL_DIR}/${REPO_NAME}"
 
-            # Install systemd service
-            cp honeypot.service "${PKG_DIR}/lib/systemd/system/honeypot.service"
-            chmod 644 "${PKG_DIR}/lib/systemd/system/honeypot.service"
+            cp "${REPO_NAME}.service" "${PKG_DIR}/lib/systemd/system/${REPO_NAME}.service"
+            chmod 644 "${PKG_DIR}/lib/systemd/system/${REPO_NAME}.service"
 
-            # Install default config
-            mkdir -p "${PKG_DIR}/var/lib/honeypot"
-            cp config.ini.sample "${PKG_DIR}/var/lib/honeypot/config.ini"
-            chmod 640 "${PKG_DIR}/var/lib/honeypot/config.ini"
+            cp config.ini.sample "${PKG_DIR}${CONFIG_DIR}/config.ini"
+            chmod 640 "${PKG_DIR}${CONFIG_DIR}/config.ini"
+            echo "${CONFIG_DIR}/config.ini" > "${PKG_DIR}/DEBIAN/conffiles"
 
-            # Mark config as conffile so dpkg preserves user edits on upgrade
-            echo "/var/lib/honeypot/config.ini" > "${PKG_DIR}/DEBIAN/conffiles"
-
-            # Install maintainer scripts
-            cp debian/postinst "${PKG_DIR}/DEBIAN/postinst"
-            cp debian/prerm "${PKG_DIR}/DEBIAN/prerm"
-            cp debian/postrm "${PKG_DIR}/DEBIAN/postrm"
-            chmod 755 "${PKG_DIR}/DEBIAN/postinst"
-            chmod 755 "${PKG_DIR}/DEBIAN/prerm"
-            chmod 755 "${PKG_DIR}/DEBIAN/postrm"
+            for SCRIPT in postinst prerm postrm; do
+              install -m 755 "debian/${SCRIPT}" "${PKG_DIR}/DEBIAN/${SCRIPT}"
+            done
 
             dpkg-deb --build "${PKG_DIR}"
           done
 
-      - name: Install RPM tools
-        run: sudo apt-get update && sudo apt-get install -y rpm
-
       - name: Build RPM packages
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
+          sudo apt-get update && sudo apt-get install -y rpm
 
+          VERSION="${{ steps.meta.outputs.version }}"
           declare -A ARCH_MAP=( ["amd64"]="x86_64" ["arm64"]="aarch64" )
 
-          for ARCH in amd64 arm64; do
+          for TARGET in $BUILD_TARGETS; do
+            ARCH="${TARGET#*/}"
             RPM_ARCH="${ARCH_MAP[$ARCH]}"
-
-            # Set up rpmbuild directory structure
             RPM_BUILD_DIR="dist/rpmbuild-${ARCH}"
+
             mkdir -p "${RPM_BUILD_DIR}"/{SOURCES,SPECS,BUILD,RPMS,SRPMS}
 
-            # Copy sources
-            cp "dist/honeypot-linux-${ARCH}" "${RPM_BUILD_DIR}/SOURCES/honeypot"
-            cp honeypot.service "${RPM_BUILD_DIR}/SOURCES/honeypot.service"
+            cp "dist/${REPO_NAME}-linux-${ARCH}" "${RPM_BUILD_DIR}/SOURCES/${REPO_NAME}"
+            cp "${REPO_NAME}.service" "${RPM_BUILD_DIR}/SOURCES/${REPO_NAME}.service"
             cp config.ini.sample "${RPM_BUILD_DIR}/SOURCES/config.ini"
 
-            # Generate spec file from template
-            sed "s/VERSION_PLACEHOLDER/${VERSION}/g" rpm/honeypot.spec.tmpl > "${RPM_BUILD_DIR}/SPECS/honeypot.spec"
+            sed "s/VERSION_PLACEHOLDER/${VERSION}/g" "rpm/${REPO_NAME}.spec.tmpl" \
+              > "${RPM_BUILD_DIR}/SPECS/${REPO_NAME}.spec"
 
-            # Build RPM
             rpmbuild -bb \
               --define "_topdir $(pwd)/${RPM_BUILD_DIR}" \
               --target "${RPM_ARCH}" \
-              "${RPM_BUILD_DIR}/SPECS/honeypot.spec"
+              "${RPM_BUILD_DIR}/SPECS/${REPO_NAME}.spec"
 
-            # Copy RPM to dist directory
-            cp "${RPM_BUILD_DIR}"/RPMS/${RPM_ARCH}/honeypot-*.rpm dist/
+            cp "${RPM_BUILD_DIR}"/RPMS/${RPM_ARCH}/${REPO_NAME}-*.rpm dist/
           done
 
-      - name: Create tag
+      - name: Create tag and release
         run: |
-          git tag "v${{ steps.version.outputs.version }}"
-          git push origin "v${{ steps.version.outputs.version }}"
+          git tag "v${{ steps.meta.outputs.version }}"
+          git push origin "v${{ steps.meta.outputs.version }}"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.version.outputs.version }}
-          name: v${{ steps.version.outputs.version }}
+          tag_name: v${{ steps.meta.outputs.version }}
+          name: v${{ steps.meta.outputs.version }}
           body: |
             ## Changes
-            ${{ steps.changelog.outputs.messages }}
+            ${{ steps.meta.outputs.changelog }}
           files: |
-            dist/honeypot_*.deb
-            dist/honeypot-*.rpm
+            dist/${{ env.REPO_NAME }}_*.deb
+            dist/${{ env.REPO_NAME }}-*.rpm

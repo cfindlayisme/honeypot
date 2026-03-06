@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+env:
+  GO_VERSION_FILE: go.mod
+  TEST_COMMAND: go test ./...
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -14,7 +18,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
+          go-version-file: ${{ env.GO_VERSION_FILE }}
 
       - name: Run tests
-        run: go test ./...
+        run: ${{ env.TEST_COMMAND }}
