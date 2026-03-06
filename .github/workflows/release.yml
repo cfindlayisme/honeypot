@@ -11,10 +11,7 @@ permissions:
 
 env:
   PACKAGE_DEPENDS: systemd
-  PACKAGE_DESCRIPTION: |
-    A lightweight SSH honeypot that emulates a Raspberry Pi 4 running
-    Debian 12 (Bookworm). Accepts root/root credentials and logs all
-    attacker activity as JSON-lines.
+  PACKAGE_DESCRIPTION: "A lightweight SSH honeypot that emulates a Raspberry Pi 4 running Debian 12 (Bookworm). Accepts root/root credentials and logs all attacker activity as JSON-lines."
   BUILD_TARGETS: "linux/amd64 linux/arm64"
   INSTALL_DIR: /usr/sbin
 
@@ -78,6 +75,9 @@ jobs:
                      "${PKG_DIR}/lib/systemd/system" \
                      "${PKG_DIR}${CONFIG_DIR}"
 
+            # Format long description with deb continuation-line syntax (leading space per line)
+            FORMATTED_DESC=$(echo "${PACKAGE_DESCRIPTION}" | fold -s -w 72 | sed 's/^/ /')
+
             cat > "${PKG_DIR}/DEBIAN/control" <<EOF
           Package: ${REPO_NAME}
           Version: ${VERSION}
@@ -87,7 +87,7 @@ jobs:
           Depends: ${PACKAGE_DEPENDS}
           Maintainer: ${{ github.repository_owner }}
           Description: ${{ github.event.repository.description }}
-           ${PACKAGE_DESCRIPTION}
+          ${FORMATTED_DESC}
           EOF
 
             cp "dist/${REPO_NAME}-${OS}-${ARCH}" "${PKG_DIR}${INSTALL_DIR}/${REPO_NAME}"
